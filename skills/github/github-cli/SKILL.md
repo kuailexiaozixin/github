@@ -195,6 +195,15 @@ gh alias delete pc / gh alias delete --all
 
 **动作**：展开里含 `$1` 这类占位符时，后续参数按位插入；没有占位符则原样追加到末尾。以 `!` 开头即视为 shell 表达式。Windows 的 `cmd` 下参数要双引号；含引号的展开建议用 `gh alias set <名字> -`（STDIN）来定义，省掉转义坑。
 
+**别名方法论：用 `gh alias set` + `gh api` 组合固化 CLI 没有的子命令**。gh 没有某个子命令而 REST/GraphQL 端点又常用时，把 api 调用固化成别名，以后当普通子命令用。两个例证：
+
+```bash
+gh alias set milestones 'api repos/{owner}/{repo}/milestones --jq ".[].title"'   # 列里程碑：gh 没有 milestones 子命令
+gh alias set myprs 'pr list --author=@me --state open'                             # 组合常用查询成短命令
+```
+
+适用判据：同一 api 调用在一周内用到三次以上才固化；一次性查询不值得占别名位。
+
 **产出**：`gh alias list` 里有该条目。
 
 **出口**：`gh <别名>` 行为与展开一致。导入的 YAML 顶层是 `别名: 展开` 的映射；`gh alias list` 的输出本身就是这个格式，可以在两台机器之间直接倒手。
@@ -217,6 +226,19 @@ gh extension remove <name>                          # 卸载（别名 gh ext uni
 ```
 
 **动作**：装远程扩展时 gh 先看该仓库的 release 取预编译二进制，没有 release 才克隆仓库并找根目录同名可执行文件——`--pin` 对这两种情况分别是 tag 和 commit ref。装本地开发中的扩展用 `gh extension install .`，它会建符号链接，改了源码要自己重新构建可执行文件。
+
+**实测可用扩展选型表**（逐条注用途；找同类先用 `gh extension search <关键词> --sort stars`，装前锁 `--pin`）：
+
+| 扩展 | 用途 |
+|---|---|
+| `github/gh-stack` | 堆叠 PR 全生命周期（安装、防呆参数与红线见 github-ops 第 3 步；2026-12-06 实测装 v0.3.0） |
+| `dash` | PR 与 issue 仪表板，跨仓库汇总待办 |
+| `get-asset` | 从 release 拿指定二进制资产，免网页下载 |
+| `download` / `cp` | 免克隆下载仓库里的单个文件或目录 |
+| `lockvet` | 审查 PR 里的 lockfile 变更，标记漏洞与篡改形态 |
+| `projects` | Projects 看板增强（与 github-project 主线配合） |
+
+选型判据：只装当次任务真用到的；扩展是第三方可执行代码，装前看仓库来源、装后锁版本，不追最新。
 
 **产出**：`gh <扩展名>` 可直接调用。
 

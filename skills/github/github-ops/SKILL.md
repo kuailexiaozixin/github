@@ -1,6 +1,6 @@
 ---
 name: github-ops
-description: "GitHub 仓库运维子技能——用 gh 跑完一次仓库维护任务：定位仓库、分诊 issue、处理 PR、排障 CI、发 release、校准仓库设置与安全告警、收口。覆盖 issue/pr/run/workflow/release/repo/label/discussion/secret/variable/ruleset/attestation/agent-task/cache/api/status/browse/org 全部子命令；gist 与 SSH/GPG 公钥属账号级对象，在 github-cli 第 5 步。触发关键词：gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、审查 PR、合并 PR、CI 失败、重跑工作流、发布 release、上传产物、GitHub 安全告警、Dependabot、secret scanning、ruleset、规则集、attestation、制品证明、gh api、fork 仓库、归档仓库。"
+description: "GitHub 仓库运维子技能——用 gh 跑完一次仓库维护任务：定位仓库、分诊 issue、处理 PR、排障 CI、发 release、校准仓库设置与安全告警、收口。覆盖 issue/pr/run/workflow/release/repo/label/discussion/secret/variable/ruleset/attestation/agent-task/cache/api/status/browse/org 全部子命令与堆叠 PR（gh stack）；gist 与 SSH/GPG 公钥属账号级对象，在 github-cli 第 5 步。触发关键词：堆叠 PR、stacked PR、gh stack、PR 链、依赖 PR、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、审查 PR、合并 PR、CI 失败、重跑工作流、发布 release、上传产物、GitHub 安全告警、Dependabot、secret scanning、ruleset、规则集、attestation、制品证明、gh api、fork 仓库、归档仓库。"
 ---
 
 # GitHub 仓库运维（ops）
@@ -27,7 +27,7 @@ gh org list                               # 确认组织登录名（gh 只有 li
 gh status                                 # 我名下待办的 issue/PR/评审请求/提及，跨仓库汇总
 ```
 
-**动作**：`set-default` 之后，本目录内的 `gh issue/pr/run/release` 都默认打到这个仓库；跨仓库操作一律显式加 `-R <owner>/<repo>`。`gh status` 的两个可选项是 `-e <owner/repo>` 排除仓库、`-o <org>` 只看某组织。
+**动作**：`set-default` 之后，本目录内的 `gh issue/pr/run/release` 都默认打到这个仓库；跨仓库操作一律显式加 `-R <owner>/<repo>`。**不靠隐式推断的纪律**：agent 会话里的工作目录可能不是目标仓库的检出（或挂在错的 remote 上），不确定时就地核对 `git remote -v`，对不上就一律显式带 `-R <owner>/<repo>`，不带裸 `gh pr view 123` 这类隐式命令去碰远端——写操作打到错仓库不可逆。`gh status` 的两个可选项是 `-e <owner/repo>` 排除仓库、`-o <org>` 只看某组织。
 
 **产出**：默认分支名、可见性、是否已归档、（若是分支库）上游仓库。
 
@@ -143,6 +143,20 @@ gh pr merge <number> --disable-auto               # 撤掉自动合并
 - **要把一条改动直接交给 agent 做**：`gh agent-task`（preview，需要仓库侧已开通 agent 能力）。`gh agent-task create "fix errors" --base <分支>` 建任务，`-F task-desc.md` 从文件取描述（`-F -` 从标准输入），`--custom-agent my-agent` 用 `.github/agents/my-agent.md` 里定义的自定义 agent，`--follow` 当场跟日志。查进度用 `gh agent-task list --json id,state,pullRequestNumber,pullRequestState`，看单次会话用 `gh agent-task view <session-id>`，也接受 PR 编号、`OWNER/REPO#12345` 或分支名定位，`--log` 取会话日志、`-w` 交浏览器。出口：`agent-task list` 里该任务的 `pullRequestNumber` 出现且状态推进。
 
 `--delete-branch` 会在合并后删掉分支；这条分支还要给别的 PR 用时去掉该参数，否则下一次 `gh pr checkout` 报分支不存在。
+
+**堆叠 PR（stacked PRs）**：一串互相依赖的 PR 链，底 PR 打向主干、上面每个 PR 打向下面那个分支。**识别信号**：`gh pr view <number> --json baseRefName` 的值不是默认分支而是另一条 feature 分支，或用户提到 stack、分层、依赖 PR。注意 `gh pr view --json` 没有堆叠字段（实测 `--json stacked` 报 `Unknown JSON field`），堆叠信息由官方扩展 `gh-stack` 提供（2026-12-06 实测 `gh extension install github/gh-stack` 装 v0.3.0，命令组 `gh stack`）：
+
+```bash
+gh extension install github/gh-stack          # 一次性安装
+gh stack view --json                          # 看当前堆叠；非交互必须带 --json，裸跑开全屏 TUI
+gh stack submit --auto                        # 建/更新整串 PR；交互终端默认开编辑器，--auto 用自动标题跳过
+gh stack submit --open                        # 非 draft 直接置 ready for review
+gh stack merge --yes                          # 原子合并整串（可带 --squash）；交互终端会开向导，--yes 跳过
+gh stack rebase / gh stack rebase --continue  # 级联 rebase；冲突解完后 --continue
+gh stack push --remote <远端>                 # 多 remote 时显式指定
+```
+
+`gh stack merge` 的 help 原文明确是**原子合并**：从选定点到栈底的整串一次合入、要么全成要么全不动；合中段 PR 等于把它下面的全合了。**红线：堆叠 PR 不用 `gh pr merge` 合**，一律 `gh stack merge`；手工用 `gh pr create --base <另一 feature 分支>` 拼链、逐分支手工 rebase 也是反模式，分别用 `gh stack submit/link` 与 `gh stack rebase` 替代。实测退出码：当前分支不在堆叠里时 `gh stack view --json` 退出码为 2（2026-12-06 在无堆叠的临时仓库实测）；其余退出码以 `gh stack <子命令> --help` 为准，不凭记。
 
 **产出**：PR 要么合并、要么给出明确的修改要求，队列里不留"看了没回"的。
 

@@ -1,6 +1,6 @@
 ---
 name: github
-description: "GitHub 全场景技能（统一入口，含 9 个子技能）。覆盖国内网络下访问与克隆、推送与认证、仓库运维主线、分支库（fork）的建与跟、Projects 看板、Codespaces 云端环境、开源项目搜索筛选、agent 技能管理、gh 自身的登录配置与扩展、浏览器打不开 GitHub 时的系统代理/DNS/hosts 诊断与修复。触发关键词：访问 GitHub、克隆仓库、git clone 慢/失败、下载 GitHub 文件、GitHub 网络不通、push/推送、git push 失败、多IP推送、GitHub 认证、gh auth、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、合并 PR、CI 失败、发布 release、上传产物、安全告警、Dependabot、ruleset、fork、分支库、上游同步、gh repo sync、看板、Project 排期、codespace、云端开发环境、搜开源项目、开源项目推荐、github搜索、/github-search、gh skill、技能管理、技能市场、安装技能、浏览器打不开 GitHub、无法访问 GitHub 网站、恢复浏览器访问、修复访问。"
+description: "GitHub 全场景技能（统一入口，含 10 个子技能）。覆盖国内网络下访问与克隆、推送与认证、仓库运维主线、分支库（fork）的建与跟、Projects 看板、Codespaces 云端环境、开源项目搜索筛选、agent 技能管理、gh 自身的登录配置与扩展、浏览器打不开 GitHub 时的系统代理/DNS/hosts 诊断与修复。触发关键词：访问 GitHub、克隆仓库、git clone 慢/失败、下载 GitHub 文件、GitHub 网络不通、push/推送、git push 失败、多IP推送、GitHub 认证、gh auth、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、合并 PR、CI 失败、发布 release、上传产物、安全告警、Dependabot、ruleset、fork、分支库、上游同步、gh repo sync、看板、Project 排期、codespace、云端开发环境、搜开源项目、开源项目推荐、github搜索、/github-search、gh skill、技能管理、技能市场、安装技能、浏览器打不开 GitHub、无法访问 GitHub 网站、恢复浏览器访问、修复访问、gh 报错、gh 命令失败、unknown JSON field、gh 报错诊断。"
 ---
 
 # GitHub 全场景技能
@@ -17,7 +17,7 @@ description: "GitHub 全场景技能（统一入口，含 9 个子技能）。�
 
 **输入**：用户的请求原文。
 
-**动作**：按请求要产出的东西选一个子技能，**九选一分派，命中即停**，不要同时打开两份：
+**动作**：按请求要产出的东西选一个子技能，**十选一分派，命中即停**，不要同时打开两份：
 
 - 要**拿**代码、仓库、单个文件，或反映访问慢/失败，或**修**"浏览器打不开 GitHub"（系统代理/DNS/hosts 配置层）：`github-access/SKILL.md`
 - 要**交**代码（push、打 tag、核对远端收到）：`github-push/SKILL.md`
@@ -28,6 +28,7 @@ description: "GitHub 全场景技能（统一入口，含 9 个子技能）。�
 - 要**找**项目（"有没有现成的开源 xx"）：`github-search/SKILL.md`
 - 要**装配 agent 技能**（安装/发布/更新 skills）：`github-skill/SKILL.md`
 - 要动 **gh 自身**（登录、补 scope、配 git 凭证助手、别名、扩展、补全）与**账号级对象**（gist、SSH/GPG 公钥）：`github-cli/SKILL.md`
+- **命令已报错要诊断与恢复**（JSON 字段错、Markdown 正文拼接、HTTP 401/403/404/422 判别、重试纪律）：`github-failsafe/SKILL.md`
 
 技能仓库的发布归 `github-skill`：必须用 `gh skill publish` 建 release，不能只靠 `git push` 了事（会缺规范校验与 release）。**但「不走推送主线」不等于「不 push」**：`gh skill publish` 本身不推代码，流程里仍要先把提交 push 到远端，两者是先后两步、不能互相替代，见 `github-skill` 端到端流程第 ③⑤ 步。
 
