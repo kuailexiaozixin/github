@@ -1,6 +1,6 @@
 ---
 name: github-ops
-description: "GitHub 仓库运维子技能——用 gh 跑完一次仓库维护任务：定位仓库、分诊 issue、处理 PR、排障 CI、发 release、校准仓库设置与安全告警、收口。覆盖 issue/pr/run/workflow/release/repo/label/discussion/secret/variable/ruleset/attestation/agent-task/cache/api/status/browse/org 全部子命令与堆叠 PR（gh stack）；gist 与 SSH/GPG 公钥属账号级对象，在 github-cli 第 5 步。触发关键词：堆叠 PR、stacked PR、gh stack、PR 链、依赖 PR、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、审查 PR、合并 PR、CI 失败、重跑工作流、发布 release、上传产物、GitHub 安全告警、Dependabot、secret scanning、ruleset、规则集、attestation、制品证明、gh api、fork 仓库、归档仓库。"
+description: "GitHub 仓库运维子技能——用 gh 跑完一次仓库维护任务：定位仓库、分诊 issue、处理 PR、排障 CI、发 release、校准仓库设置与安全告警、收口。覆盖 issue/pr/run/workflow/release/repo/label/discussion/secret/variable/ruleset/attestation/agent-task/cache/api/status/browse/org 全部子命令与堆叠 PR（gh stack）；gist 与 SSH/GPG 公钥属账号级对象，在 github-cli 第 5 步。触发关键词：堆叠 PR、stacked PR、gh stack、PR 链、依赖 PR、合并队列、merge queue、Copilot 评审、@copilot、issue 表单、issue form、模板仓库、community profile、Packages、ghcr、webhook、Dependabot 版本更新、dependabot.yml、组织团队、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、审查 PR、合并 PR、CI 失败、重跑工作流、发布 release、上传产物、GitHub 安全告警、Dependabot、secret scanning、ruleset、规则集、attestation、制品证明、gh api、fork 仓库、归档仓库。"
 ---
 
 # GitHub 仓库运维（ops）
@@ -100,6 +100,8 @@ gh discussion edit <number> --title "..." --category Ideas --add-label "good-fir
 
 `--answered` 只在 Q&A 类目有意义，其它类目没有"已回答"状态。`discussion edit` 没有关闭与置顶参数，关闭讨论走 `gh api` 的 GraphQL 或网页。出口：`gh discussion list --answered=false --json number` 的条数按处理进度下降。
 
+**供给端：把报障口子规范化**。分诊质量的上游是模板：在 `.github/ISSUE_TEMPLATE/` 放 YAML 表单文件（frontmatter 定义 name/title/labels/assignees，`body` 是字段数组），组件类型有 markdown、textarea、input、dropdown、checkboxes，字段可设 `validations: required: true` 强制必填——报告缺复现步骤的问题，用表单堵住源头比事后追问省力。同目录 `config.yml` 可用 `blank_issues_enabled: false` 关掉空白 issue 入口、用 `contact_links` 把闲聊引去讨论区。官方口径：表单仅支持 issue，不支持 PR（PR 用模板文件）。命令侧用 `gh issue create --template <模板名>`（实测 2.101.0 有 `-T/--template`，以模板为起点建 issue）。
+
 **产出**：每条 issue 有类型、有标签、有归属人，关系挂好。
 
 **出口**：`gh issue list --state open --json number,labels --jq '.[] | select((.labels|length)==0)'` 无输出。`gh issue delete` 只用于删垃圾/测试 issue——删掉后引用它的链接全部失效，正常关闭的不要删。
@@ -131,6 +133,10 @@ gh pr merge <number> --merge / --rebase           # 其余两种
 gh pr merge <number> --auto --squash              # 挂自动合并：CI 与评审齐了自动合
 gh pr merge <number> --disable-auto               # 撤掉自动合并
 ```
+
+**合并队列（merge queue）**：主干保护要求逐个验证时用。`gh pr merge --help` 原文口径（2.101.0）：目标分支要求队列时**不需要选合并策略**；必需检查未过则自动开 auto-merge、过了则直接进队列，PR 会被按序重验后合入。注意两条边界：**队列的查看与移除不在 gh 里**（网页 Branches 页或 PR 时间线底部的 merge queue 链接，进入后 Remove from queue）；队列仅限组织仓库可用，个人账号仓库配不了。被移出队列的四种原因（组内测试失败、CI 超时、用户移除、不可自动解的保护失败）对应处置分别回第 3 步修代码、查超时配置、重新进队、核对 ruleset。
+
+**Copilot 评审**：`gh pr edit <number> --add-reviewer @copilot` 让 Copilot 先于人工出意见（`@copilot` 是 help 原文列出的特殊值，GHES 不支持）；撤掉用 `--remove-reviewer @copilot`。它不占人工评审名额，适合当流水线首道漏斗。
 
 **分支处理**：
 
@@ -340,7 +346,7 @@ gh api repos/{owner}/{repo}/actions/workflows --jq '.total_count'
 - **`desc: null`**：缺 description，`gh repo edit --description` 补上。
 - **`license` 为 `NOASSERTION`**：GitHub 没认出许可证。常见原因是 `LICENSE` 文件在标准文本后附加了说明段，干扰指纹匹配；把 `LICENSE` 精简为纯标准文本，附加说明移到 README 或 NOTICE，改后该字段应显示具体 SPDX ID。
 - **CI workflow 为 0**：建议补一条最小校验工作流。
-- **要新建仓库**：`gh repo create <name> --public --source <路径> --remote origin --push`；`-g/--gitignore <模板>`、`-l/--license <关键词>` 在建库时就带上，模板与关键词清单见本步后面的 `gh repo gitignore` 与 `gh repo license` 那组命令。若改用 REST `POST /user/repos` 自己建（例如脚本化发布），先确认凭证：含 `repo` scope 的 classic PAT / OAuth token 可直接建；细粒度 PAT（`github_pat_`）按 GitHub REST 文档需 `Administration`(write) 或 `Repository creation`(write) 之一（后者更窄）；**零 scope 的只读 token 会得到 404 `Not Found`，不是网络故障也不是 403**（GitHub 对无权限资源统一回 404 以防探测）。凭证判别见 `github-push` 第 1 步。
+- **要新建仓库**：`gh repo create <name> --public --source <路径> --remote origin --push`；`-g/--gitignore <模板>`、`-l/--license <关键词>` 在建库时就带上；**从模板建仓**用 `-p/--template <owner>/<repo>`（实测 2.101.0），批量初始化同构仓库（技能仓库、项目骨架）时先做好一份模板仓再复制，注意模板仓自身不能启用 LFS（官方限制），模板与关键词清单见本步后面的 `gh repo gitignore` 与 `gh repo license` 那组命令。若改用 REST `POST /user/repos` 自己建（例如脚本化发布），先确认凭证：含 `repo` scope 的 classic PAT / OAuth token 可直接建；细粒度 PAT（`github_pat_`）按 GitHub REST 文档需 `Administration`(write) 或 `Repository creation`(write) 之一（后者更窄）；**零 scope 的只读 token 会得到 404 `Not Found`，不是网络故障也不是 403**（GitHub 对无权限资源统一回 404 以防探测）。凭证判别见 `github-push` 第 1 步。
 - **要建分支库（fork）**：判断依据是"只看不 fork"：只读代码用 `gh repo clone` 或免克隆读文件（见 github-access 主线）；要改代码提 PR 才 fork，因为 fork 会在你账号下真建一个仓库，之后要自己同步、自己清理。
 
 ```bash
@@ -393,6 +399,8 @@ gh repo gitignore list / gh repo gitignore view Python > .gitignore
 gh repo license list / gh repo license view MIT > LICENSE.md      # 大小写敏感；也接受 SPDX ID
 ```
 
+**社区健康度一把量**（对 publish 类校验的预检）：`gh api repos/{owner}/{repo}/community/profile --jq .health_percentage` 给出 0–100 分（实测本仓库 42），低分项看响应里的 `files` 段——README、LICENSE、CONTRIBUTING、security policy、issue/PR 模板逐项补齐即提分；`gh skill publish` 的 license warning 就是这套标准的子集。
+
 **出口**：元数据三项（description / license / CI 工作流数）符合预期；`gh ruleset check` 的输出与团队约定的保护规则一致。
 
 ## 7 处理安全告警与配置项
@@ -442,6 +450,14 @@ gh secret delete <NAME> / --env <environment> / --org <org>
 
 **出口**：`gh api repos/{owner}/{repo}/secret-scanning/alerts --jq '[.[] | select(.state=="open")] | length'` 与 `.../dependabot/alerts` 的同式结果都在团队接受范围内。检查频率不低于每周一次。
 
+## 7.5 Packages 与集成对象
+
+**Packages（ghcr.io 及各语言宿主仓库）**：与 release 并列的第二种产物出口——容器镜像推 `ghcr.io/<owner>/<包名>`，npm/Maven/nuget 各有对应 registry 地址。认证模式固定：CI 里用 `GITHUB_TOKEN`（工作流需 `packages: write` 权限），本机用 PAT 补 `read:packages`/`write:packages` scope。管理走 api：实测**列出包需要 `read:packages` scope，缺了报 403**（2026-12-06 原文：`You need at least read:packages scope to list packages`）；删除包版本属不可恢复动作，需用户确认。发布到 ghcr 的 workflow 写侧在 github-actions。
+
+**Webhooks**（事件推给自有服务）：`gh api repos/{owner}/{repo}/hooks` 列（实测可用）、`-X POST` 建、`hooks/<id>` PATCH/DELETE；测试投递用 `hooks/<id>/tests` 端点。接收侧的验签与重试不在 gh 域。
+
+**组织层治理**：Teams 与成员用 `gh api orgs/<org>/teams`（个人账号回 404，实测）；组织级 rulesets 与 secret/variable 的命令已分散在本技能第 6/7 步的 `--org` 变体；组织账号级配置（SSO/SAML 授权过期报 403）的处置见 github-cli 第 4 步。
+
 ## 8 gh 拿不到的数据：gh api
 
 **输入**：REST 路径。上面各步里凡 gh 没有对应子命令的读操作都走这里。
@@ -487,8 +503,21 @@ gh browse --no-browser                      # 只打印目标 URL，不唤起浏
 
 **自检清单**：所有 open issue 都有标签与归属人；无超过 7 天未回应的 PR；CI 失败已定位原因（不是只重跑过）；release 的资产清单与 changelog 与实际构建一致；open 状态的安全告警每条都有人跟。五项不满足就不要宣布本轮维护结束，每条对应的失效见 `references/ops.md` 末段。
 
+**Dependabot 版本更新**（与第 7 步的 alerts 是两个开关）：alerts 报漏洞，版本更新则是主动升级。在 `.github/dependabot.yml` 配置（官方口径三要素：`package-ecosystem`、`directory`、`schedule.interval`），监控 workflow 里 action 版本的写法：
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"              # 扫 .github/workflows；固定写 /
+    schedule:
+      interval: "weekly"
+```
+
+提交后 Dependabot 对过期 action 开升级 PR，此后按周期持续。与 github-actions 的 SHA 锁定纪律衔接：锁了 SHA 的引用也认，升级 PR 直接把 SHA 换成新版的；配了 `--pin` 锁定后建议把 Dependabot 当唯一升版通道，不再手工追版本。
+
 ## 红线
 
-- `repo delete`、`release delete`、`run delete`、`cache delete --all`、`label delete`、`issue delete`、`repo sync --force`、`label clone --force`、`release upload --clobber` 都是删数据或覆盖数据，执行前列出受影响对象交用户确认。
+- `repo delete`、`release delete`、`run delete`、`cache delete --all`、`label delete`、`issue delete`、`repo sync --force`、`label clone --force`、`release upload --clobber`、包版本删除都是删数据或覆盖数据，执行前列出受影响对象交用户确认。
 - 安全类操作有先后顺序：吊销密钥在服务侧、清理历史在本地、关闭告警在最后。反着做会留下"告警关了密钥还有效"的状态。
 - `gh api -X POST/PATCH/DELETE` 直接改远端，没有预览。写操作先用 `GET` 同一端点确认对象存在。

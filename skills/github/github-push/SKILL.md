@@ -1,6 +1,6 @@
 ---
 name: github-push
-description: "GitHub 推送与认证子技能——把本地提交可靠地交到远端仓库并核对收到。覆盖 gh 可执行文件位置、凭证与 scope 核对、直连/本地代理/多 IP 重试三条通路的取舍、push_repo.sh 用法与退出码、推送结果的双通道核对、失败分诊。触发关键词：push/推送、git push 失败、多IP推送、GitHub 认证、gh auth、push_repo.sh、上传到 GitHub、提交代码、推送后远程没变化。"
+description: "GitHub 推送与认证子技能——把本地提交可靠地交到远端仓库并核对收到；含 Git LFS 大文件处理（GH001 超限、track、历史迁移）。触发关键词补：Git LFS、GH001、大文件、git lfs track。覆盖 gh 可执行文件位置、凭证与 scope 核对、直连/本地代理/多 IP 重试三条通路的取舍、push_repo.sh 用法与退出码、推送结果的双通道核对、失败分诊。触发关键词：push/推送、git push 失败、多IP推送、GitHub 认证、gh auth、push_repo.sh、上传到 GitHub、提交代码、推送后远程没变化。"
 ---
 
 # GitHub 推送与认证（push）
@@ -229,11 +229,28 @@ git -C <repo> rev-parse HEAD
 - `fatal: unable to access ... Could not resolve host`：DNS。按 `references/access.md` 的重测脚本换 IP。
 - 后台执行时找不到仓库：后台 shell 的工作目录会被重置，`gh repo create`、`gh release create` 一律显式带 `-R <owner>/<repo>`。
 
+## 7 大文件：Git LFS
+
+push 报 `GH001: file too large`（单文件超 100 MiB）或 `GH008` 类错误时，解法是 Git LFS（GitHub 官方的 Git 扩展，把大文件在提交里换成指针、实际存到 LFS 服务）。本机实测 git-lfs 3.7.1 已随 Git 可用（2026-12-06）。gh 没有 LFS 子命令，全部在 `git lfs` 域：
+
+```bash
+git lfs install                          # 每台机器一次，写进全局 git 配置
+git lfs track "*.xlam"                   # 在 git add 之前做；规则写入 .gitattributes（要随仓库提交）
+git add file.xlam && git commit -m "..." && git push
+git lfs ls-files                         # 核对哪些文件已被 LFS 管理
+git lfs migrate import --everything --include="*.zip"   # 历史里已有的大文件迁入 LFS；重写历史，见红线
+```
+
+**官方限制与配额**（取自 GitHub Docs，2026-12-06 核对）：单文件上限按计划分——Free/Pro 2 GB、Team 4 GB、Enterprise Cloud 5 GB，超限直接拒绝；LFS 有独立的存储与带宽配额（免费额度用完要买数据包，计费口径见官方 LFS 计费文档）；**LFS 不能与 Pages 站点共用、不能与模板仓库共用**。
+
+**判型提醒**：报 GH001 而文件其实不大时，先查该文件是不是已被 track 成 LFS 但对方没装 LFS（拉取侧报 smudge 错误），两个方向的症状完全不同，不要混着猜网络。
+
 ## 红线
 
 - 不使用 `--no-verify` 跳过本地钩子，不使用 `git push --force` / `--force-with-lease` 覆盖远端，除非用户明确点名要，且执行前说明会丢哪些提交。
 - token 值不打印、不写入任何文件、不在智能体之间传阅。需要它时用环境变量，不回显。
 - 删除远端分支、删除已发布 tag、覆盖已发布 release 资产，都在执行前向用户确认。
+- `git lfs migrate import` 重写全部历史，已推送的仓库跑它会与远端分叉（需要 force push 才能对齐）；只用于明确授权的历史治理，普通场景改为今后新提交走 LFS。
 
 ## 相关
 

@@ -144,6 +144,8 @@ token 值不打印、不回显，只报 scopes 与剩余次数。
 
 核对五项：文档完整度（有无 README 之外的使用文档）、维护活跃度（`pushed_at` 距今多久、issue 响应）、star 与活跃是否背离（高 star 多年不更新要标注）、许可证（`gh search repos --json license` 拿到的是对象 `{key,name,url}`，`gh repo view --json licenseInfo` 拿到 `{key,name,nickname}`，要 SPDX 串走 `gh api <repo> --jq .license.spdx_id`）、依赖与生态（有无 release、有无 CI）。
 
+**活跃度再往下量一层**（对头部候选，比 star 真实）：社区健康度 `gh api repos/<owner>/<repo>/community/profile --jq .health_percentage`（0–100 分，实测可用）；提交节奏 `gh api repos/<owner>/<repo>/stats/commit_activity --jq 'length'`（新仓首次查询可能回空，等重算后再取）；参与者结构 `contributors?per_page=5` 看是否单点维护。Traffic（访问/克隆曲线）只对**有 push 权限的仓库**开放（自有仓库实测可用，别人的仓库不返回），用于评估自己仓库而不是选型。星数可以刷、`pushed_at` 可以碰巧，提交节奏与参与者结构最难得伪装。
+
 两个字段名会直接报错：`gh search repos --json` 里没有 `topics`（实测 `Unknown JSON field: "topics"`），主题词改用 `gh repo view <owner/repo> --json repositoryTopics`，返回 `[{name:"cli"},...]`；`gh repo view --json` 里也没有 `license`，那份字段名叫 `licenseInfo`。
 
 排除：README 缺失或只有安装说明、一年以上无提交、纯教程无代码、star 增长与提交活动明显不匹配。
