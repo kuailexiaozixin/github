@@ -7,7 +7,7 @@ description: "GitHub Agent 技能管理子技能——用 gh skill 从 GitHub �
 
 用 `gh skill` 从 GitHub 仓库**安装、管理、发布 agent 技能**（SKILL.md 技能）。官方定位：*"Install and manage agent skills from GitHub repositories"*。
 
-> **重要**：`gh skill` 处于 **preview** 阶段，行为可能变化；且**仅在较新版本 gh CLI 提供**。旧版本（如 2.78.0）执行 `gh skill` 会返回 `unknown command`——此时换 gh 版本：本机 2026-11-20 实测 2.101.0，六个子命令（install/list/preview/publish/search/update）齐备可用；换版方法见 root `SKILL.md` §3 的 gh 条目（无 winget，取官方 release zip 把两份安装一起换）。
+> **重要**：`gh skill` 处于 **preview** 阶段，行为可能变化；且**仅在较新版本 gh CLI 提供**。旧版本（如 2.78.0）执行 `gh skill` 会返回 `unknown command`——此时换 gh 版本：本机 2026-11-20 实测 2.101.0，六个子命令（install/list/preview/publish/search/update）齐备可用；装/换 gh 走 `github-cli` §1.5 安装节（winget `GitHub.cli` 优先）与 §2.1 device-code 登录子节；root `SKILL.md` §3 仅作版本/PATH 读数对照。
 
 ## 技能仓库发布决策（先定方向，避免走错路）
 

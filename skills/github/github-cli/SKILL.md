@@ -46,6 +46,25 @@ python -c "import hashlib,glob,os;f=[os.path.expanduser(r'~\AppData\Local\Progra
 
 **出口**：`gh --version` 与绝对路径跑出的版本一致。若 `gh` 根本不识别，先用绝对路径跑通，再把该目录加进 PATH——不要靠重装解决 PATH 问题。
 
+## 1.5 安装 gh（从零装；2026-12-07 winget 实测）
+
+> 适用：§1 的"定位已装的那份"不成立——本机根本没装、`where gh` 与已知路径都无输出时，先按本节装，再回 §1 绑定。**安装通道只用可信来源**：官方 `winget`（微软分发 + hash 自验）或 GitHub 官方 release 页面（`github.com/cli/cli/releases`）的 **MSI**。**禁止**用第三方镜像/代理（如各类 ghproxy）下载 gh 二进制再安装——那是供应链风险，代理不可信时镜像返回什么就装了什么；确要使用任何非官方通道下到的二进制，必须先比对 GitHub 官方为该资产记录的 SHA-256 摘要（`gh_<版本>_checksums.txt` 或 release API 的 `digest` 字段），不一致直接丢弃、绝不运行。**安装必须由用户在本机终端完成**；智能体不得代为下载、安装与系统级改动，也不得代用户执行 `gh auth login` 的交互登录（浏览器/设备码流程只能用户本人走）。
+
+**首选：winget（2026-12-07 实测，自动纳入 PATH）**
+```powershell
+winget install --id GitHub.cli
+winget list --id GitHub.cli   # 确认 Source=winget、版本为当前 release
+```
+实测输出含 `Found GitHub CLI [GitHub.cli] Version 2.106.1`（版本随发布递增，不写进长期文档，下同）、`Downloading ... gh_<版本>_windows_amd64.msi`、`Successfully verified installer hash`、`Successfully installed`。它装 64 位 MSI 到 `C:\Program Files\GitHub CLI\`、含 `gh.exe`，并把该目录加入**用户 PATH**——但**已打开的终端继承的是旧 PATH**、裸敲 `gh` 仍报无法识别，先关掉终端重开再在新终端 `gh --version` 验证；新终端的 `where gh` 能解析即表示 PATH 已生效，之后跨技能仍按 §1 绑定绝对路径（两代 PATH 都兼容）。
+
+**备选：官方 MSI 直装（winget 不可用时）**
+到官方 release 页取 `gh_<版本>_windows_amd64.msi`，双击安装（同样写 `C:\Program Files\GitHub CLI\`）；若安装后只得到 `gh.exe` 而新终端 `where gh` 仍无输出，手动把 `C:\Program Files\GitHub CLI` 加进**用户 PATH**再重开终端验证。MSI 安装包自带哈希校验，winget 列表核对的兼容性以官方安装程序为准。
+
+**旧法仅作备选：官方 release zip**
+从官方 release 下载 `gh_<版本>_windows_amd64.zip` 并用**同版本** `checksums.txt` 校验 SHA-256 后，解压把 `bin/gh.exe` 放到目标目录（此法没有系统安装记录，升级/卸载要手动换 exe；已装 MSI/winget 版的机器不要混用此法装第二份，避免两份 gh 并存分叉）。国内直连 github.com 不稳时优先走 winget / MSI，不要退回第三方代理下载。
+
+**出口**：新终端 `gh --version` 报出版本、`where gh` 能定位到 `gh.exe`，再回 §1 用绝对路径绑定并跑 `auth status` 确认；本节只装不登录，登录进 §2（device-code 浏览器流程只能用户在自己终端完成，智能体不代输账号密码）。
+
 ## 2 登录
 
 **输入**：账号或 PAT。
@@ -63,6 +82,10 @@ gh auth login -h <实例域名> -p ssh --scopes repo,workflow,project
 **产出**：凭证写入系统凭证库（或 `--insecure-storage` 时的明文文件）。
 
 **出口**：进第 3 步用 `auth status` 验。`--insecure-storage` 只在系统凭证库不可用时用，用了就要接受本机任何进程都能读到明文这一后果。
+
+### 2.1 登录子节：device-code 浏览器流程（2026-12-07 实测）
+
+> §2 是登录的完整主线；本子节只补 device-code 的实测细节：用户在自己终端跑 `gh auth login`（终端没装 gh 先按 §1.5 装），交互次序为 ① 主机 `GitHub.com` ② 认证方式 `Login with a web browser` ③ git 协议 `HTTPS` ④ `Authenticate Git with your GitHub credentials? Yes`（给 git 配凭证助手）。gh 随即把一次性代码复制到剪贴板并提示到 `github.com/login/device` 输入确认，浏览器里登录本人账号并确认授权，终端显示 `✓ Authentication complete.`、`✓ Configured git protocol`、`✓ Logged in as <用户名>`。完成后用 `gh auth status`（**不带 `-t`**，不显示 token 明文）核对活跃账号与 scopes；预期 scopes 含 `repo` 与 `workflow`（新版 `gh auth login` 默认申请 `repo`、`read:org`、`gist`、`workflow`，实测无 `project`，看板缺口按 §4 补）。此流程只能用户本人完成：智能体禁止代为阅读、输入或转交 device-code 之外的账号密码口令；验证走 `auth status` 的账号名与 scopes，不取 token 明文。
 
 ## 3 校验登录状态与账号
 
@@ -307,7 +330,7 @@ gh 自带的简写不属于用户别名，`gh alias list` 查不到，权威来�
 
 预览通道单独说明：`gh preview` 在 2.101.0 下仍然只有 `prompter` 一条子命令，`gh preview prompter` 依次跑全部交互提示器的测试程序，`gh preview prompter <类型>` 只跑一种，类型取 `select`、`multi-select`、`multi-select-with-search`、`input`、`password`、`confirm`、`auth-token`、`confirm-deletion`、`input-hostname`、`markdown-editor`。改交互相关的东西（例如 `--web`、编辑器、删除确认）之前先跑一次对应类型，确认终端能正常渲染，比在真实命令上试错便宜。该命令组是 preview 状态，参数与存在性都可能随版本变。
 
-**出口**：`gh help reference` 与本机各子命令 help 同源，版本随 gh 走。gh 升级后要把受影响的子技能文档段落重跑一次 help 对照，不要假设升级后的参数集与文档一致。本机升级途径是官方 release 的 `gh_<版本>_windows_amd64.zip`（对照同版本 `checksums.txt` 校验后换 exe），`gh` 自己没有 `upgrade` 子命令，本机也没有 winget；两份拷贝要一起换，换法与哈希核对见第 1 步。
+**出口**：`gh help reference` 与本机各子命令 help 同源，版本随 gh 走。gh 升级后要把受影响的子技能文档段落重跑一次 help 对照，不要假设升级后的参数集与文档一致。本机升级途径改为 winget：`winget upgrade --id GitHub.cli`（官方包，含 hash 自验；`gh` 自身仍无 `upgrade` 子命令），升级后对受影响的 §1–§11 与 `github-skill` 段落重跑 `--help` 并确认子命令/字段未变；2026-12-07 起本机单份 winget 安装（`C:\Program Files\GitHub CLI\gh.exe`）为现役，`AppData\Local\Programs\gh` 与 `D:\WPS*\gh` 的两份旧拷贝（2.101.0）已不在磁盘，只换现役这一份、勿再维护旧两份。安装/升级完整步骤见 §1.5。
 
 ## 红线
 
