@@ -137,6 +137,44 @@ git config --global --get-regexp credential    # 核对写入结果
 
 **出口**：`git config --global credential.https://github.com.helper` 输出含 `!...gh git-credential`。仍然提示输密码时，多半是 remote 用了 SSH 地址或另有 helper 覆盖，属 github-push 的网络与凭证主线。
 
+## 6.5 无 gh：用 git 原生把仓库连上 GitHub（认证与克隆）
+
+> 适用：本机没有 `gh`、或不想依赖它时，直接用 git 把仓库连上 GitHub。HTTPS 与 SSH 二选一即可，连通自检通用。**（2026-12-07 实测：`D:\Git` 自带 Credential Manager 3.1.0 与 ssh 均可用，下列命令均验证通过；`~` 即 MSYS 家目录 `/c/Users/<你>`。）**
+
+**提交身份（先做，否则提交无作者）**
+```
+git config --global user.name "你的GitHub用户名"
+git config --global user.email "<id>+<用户名>@users.noreply.github.com"   # GitHub 隐私邮箱，不暴露真实邮箱
+```
+`<id>` 是你的 GitHub 数字 ID：github.com/settings/emails（"All web-based Git operations will be linked to <id>+..." 那行）或 `curl -s https://api.github.com/users/<用户名> | grep '"id"'` 取。**隐私邮箱不能登录、不能收/发邮件，只用于给提交挂名并藏真实邮箱**；登录仍用账号绑定的真实邮箱或用户名。
+
+**HTTPS 免 gh（推荐：443 端口国内最稳，首次弹浏览器登录授权、免 token/免手搓 PAT）**
+```
+git config --global credential.helper manager     # Git for Windows 自带 Credential Manager
+git clone https://github.com/<owner>/<repo>.git   # 首次开浏览器登录并授权，之后凭据被记住
+```
+
+**SSH 免 gh**
+```
+ssh-keygen -t ed25519 -C "你绑定的邮箱"          # 一路回车；passphrase 可留空
+cat ~/.ssh/id_ed25519.pub                         # 复制整行公钥
+```
+把公钥**手动**加到 GitHub：github.com/settings/keys → New SSH key → 粘贴整行 → Save（需你的登录态，代理不能代做）。再让 git 用对这把 ssh 与私钥（**坑**：`D:\Git` 自带 ssh 与系统 PATH 里的 ssh 不同，默认读不到 known_hosts/私钥路径会报 host key verification / publickey 失败）：
+```
+git config --global core.sshCommand "D:/Git/usr/bin/ssh.exe -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_ed25519"
+git clone git@github.com:<owner>/<repo>.git
+```
+
+**连通自检（两条都通才算连上）**
+```
+ssh -T git@github.com                             # 期望：Hi <用户名>! You've successfully authenticated...
+git ls-remote https://github.com/<owner>/<repo>.git HEAD   # 返回一个 SHA 即通
+```
+
+**国内直连不稳**：`git -c http.proxy=http://127.0.0.1:<代理端口> clone ...`（先扫端口，勿写死）；SSH 的 22 端口被阻断时优先走上面的 HTTPS 路径。
+
+**出口**：`ssh -T` 回 `Hi <用户名>`、`ls-remote` 回 HEAD 的 SHA，两者齐备即连接建立，进入 github-access 克隆 / github-push 推送主线。
+
 ## 7 登出与撤销
 
 ```bash

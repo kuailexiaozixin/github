@@ -15,6 +15,7 @@ description: "GitHub 推送与认证子技能——把本地提交可靠地交�
 - `GITHUB_TOKEN` 用户环境变量：`github-push/scripts/push_repo.sh` 只认环境变量与注册表 `HKCU\Environment`，不读任何文件。2026-09-25 实测本机该变量长度 40、前缀 `gho_`，2026-11-10 复测同形。**技能根目录 `github/.env` 里那枚是另一个 token（前缀 `ghp_`、只读 classic PAT），脚本不读它**，别拿它当推送凭证
 - 目标仓库全名 `owner/repo`，且当前凭证对它有所写权限
 - 待推送的本地仓库目录，提交已落在某个分支上
+- **范围界定**：本技能只管普通代码仓库的推送。若目标是**技能仓库**（`skills/<name>/SKILL.md` 结构），其发布**不**用本技能裸 `git push`，改走 `github-skill` 的 `gh skill publish`（git worktree 虚拟文件树、不改本地结构）；本技能仅在「publish 前先把提交 push 到远端」那一步被借用（见 `github-skill` 端到端流程 ③ 步）。
 
 ## 0 确认 gh 在哪
 

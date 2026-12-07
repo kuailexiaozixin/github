@@ -11,7 +11,7 @@ description: "GitHub Agent 技能管理子技能——用 gh skill 从 GitHub �
 
 ## 技能仓库发布决策（先定方向，避免走错路）
 
-**判断任务方向**：当任务是把**技能仓库**（含 `skills/<name>/SKILL.md` 结构，或 hermes-desktop 这类 agent 技能仓库）的内容推上 GitHub，这是「技能发布」场景，**必须走 `gh skill publish`**，不要用裸 `git push` 手动同步**替代发布**。**这不等于不需要 push**：publish 只打 tag + 建 release、不推代码，正确流程是「push 送代码 → publish 建 release」，见下方端到端流程第 ③⑤ 步。
+**判断任务方向**：当任务是把**技能仓库**（含 `skills/<name>/SKILL.md` 结构，或 hermes-desktop 这类 agent 技能仓库）的内容推上 GitHub，这是「技能发布」场景，**必须走 `gh skill publish`**，不要用裸 `git push` 手动同步**替代发布**。**这不等于不需要 push**：publish 只打 tag + 建 release、不推代码，正确流程是「push 送代码 → publish 建 release」，见下方端到端流程第 ③⑤ 步。 **且必须用 git worktree 把本地 root 结构映射成远端 `skills/<name>/` 虚拟文件树再 publish，不改变本地安装目录结构**（改本地结构会破坏宿主加载；见 §4 与端到端流程 ② 步）。
 
 | 任务 | 正确命令 | 归属 |
 |---|---|---|

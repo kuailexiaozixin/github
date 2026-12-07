@@ -27,12 +27,12 @@ description: "GitHub 全场景技能（统一入口，含 12 个子技能）。�
 - 要**云端环境**（codespace 建/连/端口/账单）：`github-codespace/SKILL.md`
 - 要**找**项目（"有没有现成的开源 xx"）：`github-search/SKILL.md`
 - 要**装配 agent 技能**（安装/发布/更新 skills）：`github-skill/SKILL.md`
-- 要动 **gh 自身**（登录、补 scope、配 git 凭证助手、别名、扩展、补全）与**账号级对象**（gist、SSH/GPG 公钥）：`github-cli/SKILL.md`
+- 要动 **gh 自身**（登录、补 scope、配 git 凭证助手、别名、扩展、补全）与**账号级对象**（gist、SSH/GPG 公钥），或**无 gh 时用 git 原生凭证管理器/SSH 把仓库连上**（§6.5）：`github-cli/SKILL.md`
 - 要**写/改/审 workflow 文件**（GitHub Actions 工作流的编写、性能与成本、安全纪律、官方校验）：`github-actions/SKILL.md`
 - 要**发布静态站点**（GitHub Pages 发布模式、部署 workflow、自定义域名与防接管）：`github-pages/SKILL.md`
 - **命令已报错要诊断与恢复**（JSON 字段错、Markdown 正文拼接、HTTP 401/403/404/422 判别、重试纪律）：`github-failsafe/SKILL.md`
 
-技能仓库的发布归 `github-skill`：必须用 `gh skill publish` 建 release，不能只靠 `git push` 了事（会缺规范校验与 release）。**但「不走推送主线」不等于「不 push」**：`gh skill publish` 本身不推代码，流程里仍要先把提交 push 到远端，两者是先后两步、不能互相替代，见 `github-skill` 端到端流程第 ③⑤ 步。
+技能仓库的发布归 `github-skill`：必须用 `gh skill publish` 建 release，不能只靠 `git push` 了事（会缺规范校验与 release）。**但「不走推送主线」不等于「不 push」**：`gh skill publish` 本身不推代码，流程里仍要先把提交 push 到远端，两者是先后两步、不能互相替代，见 `github-skill` 端到端流程第 ③⑤ 步。 **发布须按 gh skill 要求的 `skills/<name>/` 虚拟文件树结构构建**（用 git worktree 建独立发布树、把本地 root 结构映射进去，**不改动本地技能安装目录结构**，改了会破坏宿主加载；详见 `github-skill` §4 与端到端流程）。
 
 **npm 包发布走 Trusted Publishing（OIDC）**：当仓库包含 npm 包且需自动发布时，`github-ops` 第 5.5 节有完整的 publish.yml 模板 + npmjs.com 配置步骤 + 验证证据。免 token、免 2FA、免网页批准，推 v* tag 即自动发布。2026-11 起 npm 直接 publish 需 bypass-2FA 或 stage 批准；2027-01 后统一走 trusted publishing。
 
