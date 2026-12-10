@@ -62,6 +62,66 @@ git clone --filter=blob:none --sparse <url> && git -C <repo> sparse-checkout set
 git fetch --unshallow                                                       # 浅克隆补回完整历史
 ```
 
+#### 稀疏克隆：只把需要的目录落到工作区（大仓库专用）
+
+`--sparse` 单独用只是在工作区做路径过滤，文件对象仍会全部下载；真正省流量必须配 `--filter=blob:none`（partial clone：服务端先不传 blob，git 用到时按需补拉）。两者组合才有意义。
+
+完整流程（cone 模式，按目录包含，绝大多数场景够用）：
+
+```bash
+git clone --filter=blob:none --no-checkout <url> <repo>       # 先只取提交与树，不落工作文件
+git -C <repo> sparse-checkout init --cone                     # 开 cone 模式：按目录包含，自动带根目录文件
+git -C <repo> sparse-checkout set <目录A> <目录B>             # 声明要哪几个目录（仓库根相对路径，空格分隔）
+git -C <repo> checkout <分支>                                # 此刻才补拉这些目录的 blob
+git -C <repo> sparse-checkout list                           # 出口：回显刚设的目录
+```
+
+一行等价写法（快速开一个稀疏仓库）：
+
+```bash
+git clone --filter=blob:none --sparse <url> && git -C <repo> sparse-checkout set <目录A> <目录B>
+```
+
+日常调整：
+
+```bash
+git -C <repo> sparse-checkout add <目录C>          # 追加一个目录，保留原有
+git -C <repo> sparse-checkout set <目录A>          # 重写为只含这一个目录
+git -C <repo> sparse-checkout reapply              # 手改 .git/info/sparse-checkout 后让工作区重算
+git -C <repo> sparse-checkout disable              # 关闭稀疏、恢复全量工作区（不动历史）
+```
+
+非 cone 模式（要按文件名/通配精确挑文件，规则写进 `.git/info/sparse-checkout`）：
+
+```bash
+git -C <repo> sparse-checkout set --no-cone '/*' '!/docs/' '/docs/need.md'
+```
+
+边界：服务端须支持 partial clone（`uploadpack.allowFilter`）——GitHub 支持，自建 GitLab/Gitea 未必；不支持时 `--filter=blob:none` 被忽略、退化成整仓。稀疏只省工作区和 blob、不省提交历史，历史极大时再叠加 `--depth 1`。稀疏下 `grep` 没命中可能只是没 checkout，别据此断定"代码里没有"（见本节出口）。
+
+#### 精准拉取：把版本钉到指定 tag / 分支 / SHA
+
+"精准"指不取默认分支最新，而是明确取某个 ref 的内容。按要拿到什么选：
+
+```bash
+# 克隆时就要指定版本
+git clone --branch <tag或分支> --depth 1 <url>                # 按 tag/分支浅克隆
+git clone <url> && git -C <repo> checkout <完整SHA>           # 取某个具体提交（对象需在本地或可补拉）
+git clone --filter=blob:none <url> && git -C <repo> fetch origin <SHA> --depth 1   # partial clone 下补拉指定提交
+
+# 已经克隆好，只要切到精确版本
+git -C <repo> fetch --tags                                    # 拿到所有 tag
+git -C <repo> checkout <tag>                                  # 切到 tag（detached HEAD）
+git -C <repo> checkout -b <本地名> <SHA>                      # 从 SHA 建本地分支再改
+
+# 不克隆，只读某个 ref 的文件（配合第 4 步）
+gh repo read-file <path> --repo <owner>/<repo> --ref <tag|分支|SHA>
+gh api "repos/<owner>/<repo>/contents/<path>?ref=<SHA>" --jq .content | base64 -d
+```
+
+**出口**：`git -C <repo> rev-parse HEAD` 与请求的 ref 解析值一致——用 `git rev-parse '<tag>^{commit}'` 取 tag 指向的提交再比对。tag 分轻量/附注两种，附注 tag 直接 `rev-parse <tag>` 得到的是 tag 对象本身，必须加 `^{commit}` 才是提交。参数细节与 Windows 坑见 `../references/access.md` 第五节末。
+
+
 **动作**：慢/中断时先加传输参数而不是重来：`git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=120 clone ...`（写成 `-c` 前缀做单次试验，确认有效再 `--global`）。顶 IP 克隆要 `git -c url.https://<IP>/.insteadOf=https://github.com/`，这条路在 github-push 里有已验证的脚本。
 
 克隆 **fork 出来的仓库**时 `gh repo clone` 会自动加一条名为 `upstream` 的远端，并把**默认远端仓库设成上游**（帮助原文），之后不带 `-R` 的 `gh issue`/`gh pr` 命令会打到原仓库而不是你的分支库。三种处置：克隆前知道不要就加 `--no-upstream`；想留但换个名字用 `-u/--upstream-remote-name <名>`（值可为 `@owner` 形式）；已经克隆完的用 `gh repo set-default <你的>/<repo>` 纠正回来。另外两条默认行为：`OWNER/` 省略时按当前登录账号补全，仓库地址没写协议时按 `gh config get git_protocol` 决定走 HTTPS 还是 SSH。克隆之后要长期在这份 fork 上改动，接着走 github-fork 的第 3 步（把 gh 的默认远端仓库纠正回你自己的 fork）。

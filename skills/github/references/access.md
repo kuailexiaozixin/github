@@ -197,6 +197,35 @@ git -c http.sslBackend=openssl \
 
 **边界**：此招只解决 `git`（它可选 openssl 后端）。`curl` 后端仍是 schannel、受限环境未必有独立 CA 可用，直接取文件不可靠——REST 数据优先用 `gh`（挂 `HTTPS_PROXY`/`HTTP_PROXY` 代理走通）或顶 IP 取端点（本文件第四节）。本机实测可用的 CA bundle：`C:/Users/<你>/AppData/Roaming/WPS 灵犀/portable-git/PortableGit/mingw64/etc/ssl/certs/ca-bundle.crt`。
 
+### 稀疏克隆与精准拉取的参数细节（主线见 github-access 第 3 步）
+
+partial clone 与 sparse-checkout 是两件事，叠加才是"大仓库只取几个目录"的完整解法：
+
+| 参数 | 作用 | 单独用的局限 |
+|---|---|---|
+| `--sparse` | 初始化工作区稀疏位，先只放根目录文件 | 不省 blob，文件对象仍全部下载 |
+| `--filter=blob:none` | promisor 仓库：提交/树先给，blob 用到时再补拉 | 不控制工作区显示哪些目录 |
+| `--depth 1` | 只取最新一层提交历史 | 与上面两者正交，历史极大时才叠加 |
+| `--single-branch` | 只取一条分支的引用 | 换分支需再 `git remote set-branches` |
+
+服务端前提：`--filter` 依赖 `uploadpack.allowFilter`（GitHub 已开）。服务端不支持时 git 会**静默忽略** filter、退化成整仓——判据是 clone 后 `git config --get remote.origin.promisor` 返回 `true`；返回空说明没生效，别以为省了流量。
+
+cone vs 非 cone：`sparse-checkout init --cone` 按**目录**包含（自动带根目录文件，规则简单）；`--no-cone` 按 pattern 匹配（可精确到文件，但规则写在 `.git/info/sparse-checkout`，语法是 gitignore 反向匹配）。日常优先 cone，只有要挑单文件才切非 cone。
+
+精准拉取的 SHA/tag 要点：
+
+- 用完整 40 位 SHA，短 SHA 在浅克隆/partial clone 里可能因对象不在本地而失败。
+- 轻量 tag `rev-parse <tag>` 即提交；附注 tag 得到的是 tag 对象，要 `rev-parse '<tag>^{commit}'` 才是提交——出口比对一律用后者。
+- partial clone 里 `fetch origin <SHA> --depth 1` 会把该提交及其 blob 补进本地；之后 `checkout <SHA>` 才能离线用。
+- `--no-checkout` 克隆后必须显式 `checkout <分支>`，否则工作区是空的，`sparse-checkout set` 设了目录也看不到文件。
+
+Windows 侧坑：
+
+- sparse-checkout 的目录参数用**仓库根相对路径**、正斜杠更稳；含空格的目录加引号。
+- 稀疏工作区里 `grep -r`/搜索工具只覆盖已 checkout 的路径，别把"没命中"当"没有"。
+- 中文路径在 Git Bash 里 `ls` 可能显示转义（`\350\264\272...`），改用 Python `pathlib` 或 PowerShell 核对真实文件名。
+
+
 ## 相关
 
 - 主线流程：`../github-access/SKILL.md`
