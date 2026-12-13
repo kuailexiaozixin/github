@@ -376,6 +376,26 @@ gh ruleset check --default --repo <owner>/<repo>          # 改查默认分支
 
 别名 `gh rs`。`list` 与 `view` 都有 `-p/--parents`，默认 true，即默认把组织级、更高层级生效的规则集一并算进来；只想知道本仓库自己配了什么就写 `--parents=false`（本版 gh 不接受 `--no-parents` 这种否定写法，实测报 `unknown flag`）。`ruleset` 只有 view 类命令，创建与修改规则集要走 `gh api`。
 
+**给仓库建 tag 保护规则集（走 `gh api`，实测口径）**：
+
+```bash
+# 规则集 payload：target=tag、条件 refs/tags/*、规则只留 update/deletion/non_fast_forward
+# 【硬坑】绝不要带 creation 规则：它会拦死 gh skill publish 建 release 的新建 tag 请求
+#（HTTP 422 pre_receive：Cannot create ref due to creations being restricted）；
+# 防改写、防删除这三条已达成保护目的，创建新 tag 放行。
+gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'JSON'
+{
+  "name": "Protect tags", "target": "tag", "enforcement": "active",
+  "conditions": {"ref_name": {"exclude": [], "include": ["refs/tags/*"]}},
+  "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}]
+}
+JSON
+# 已存在同名规则集时改规则用 PUT repos/<owner>/<repo>/rulesets/<id>（同 payload，整体替换 rules）
+gh ruleset list --repo <owner>/<repo> --parents=false   # 回查：应有 Protect tags / active
+```
+
+`gh skill publish --dry-run` 报 `no active tag protection rulesets` 时按此建一条消除该 warning；已发布的 tag 不受影响（规则只拦今后的更新/删除/强推）。
+
 - **不维护但要保持可读**：`gh repo archive <owner>/<repo>`；`gh repo view <owner>/<repo> --json isArchived` 为 true 即生效。恢复用 `gh repo unarchive <owner>/<repo> --yes`。归档与删除的分界：确认无人引用、无 CI 依赖、不需留档才 `gh repo delete --yes`（不可恢复）；只是不想再维护就归档。批量清理先 `gh repo list <owner> --archived` 列出来逐个判断，不要照名字批量删。
 
 **收尾的两类杂项**：

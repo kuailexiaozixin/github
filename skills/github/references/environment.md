@@ -42,3 +42,9 @@
 - detached HEAD 下 push 用完整 refname `HEAD:refs/heads/<branch>`；写 `HEAD:<branch>` 报 not a full refname。
 - `gh repo create` 不支持 `--topic`（unknown flag）；主题用 `gh repo edit --add-topic` 单独加。
 - `gh skill publish --tag` 仍可能交互问 immutable releases，用管道喂 `n`；发布后必须回查远端 tree sha 与 release，不能只看退出码。
+
+## gh 的 `.local/` 本机状态目录
+
+- `gh` 首次运行会在当前工作目录生成 `.local/state/gh/device-id`（36 字节 UUID，本机状态非技能内容），落点随调用时 cwd；在哪个技能目录跑过发布/同步，`.local/` 就冒在哪个目录。
+- 技能脚本零读取、登录态走 token，删掉只是下次在该目录跑 gh 时重新生成；`.gitignore` 应登记 `.local/`（本机段），未登记时 `git status` 会一直冒 `?? .local/`。
+- 清理时把 `.local/` 整目录移入回收站即可（可恢复），不要提交进任何仓库。

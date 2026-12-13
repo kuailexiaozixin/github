@@ -150,7 +150,7 @@ git -C <发布目录> push origin "HEAD:refs/heads/$BRANCH"   # detached HEAD �
 # ④ 校验（warning 可接受、error 必改）
 gh skill publish --dry-run <发布目录>
 #    常驻 warning 处置：skill body is NNN lines (recommended max 500)=大技能既有形态，勿为消警拆文件；
-#    no active tag protection rulesets=可用 github-ops 第 6 步 gh ruleset 给仓库加 tag 保护消除（可选）。
+#    no active tag protection rulesets=可用 github-ops 第 6 步用 gh api 建 tag 规则集消除（可选）；注意规则绝不要带 creation（会拦死 publish 新建 tag，HTTP 422），只留 update/deletion/non_fast_forward。
 
 # ⑤ 发布 + 创建 release（--tag 指定 semver 版本即非交互）
 gh skill publish --tag vX.Y.Z <发布目录>
