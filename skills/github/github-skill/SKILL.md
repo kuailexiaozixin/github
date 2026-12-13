@@ -134,7 +134,9 @@ git worktree add --detach <发布目录> "origin/$BRANCH"
 #    占位目录判定用结构判据（实测 2026-11-20）：目录内唯一文件是 README 且其内容声明不分发 → 整目录取远端、不得用本地覆盖；
 #      正文里恰好出现“占位”字样的普通文档不是占位（按关键词误判会漏同步该文件）。
 #    BOM / 文件末尾也要还原后再拷贝：编辑器写回丢失会造出伪 diff 或覆盖远端编码（实测：upstream-facts.json 丢 BOM、manifest.json 丢末尾 CRLF）。
+#    【硬坑】SKILL.md 带 UTF-8 BOM 会让 gh skill publish 的 frontmatter 解析失败，报 missing required field: name / description（实测 2026-12-13）；发布前务必确认 SKILL.md 首字节是 `---` 而非 BOM。
 #    差异统计按默认管线 `git diff --numstat`；叠加 -c core.autocrlf=false 会让 autocrlf 管控文件显示整文件重写（±全行数）的假全量，别用它判噪声。
+#    【硬坑】发布树根的 .gitignore 若带无锚点规则（如 `pyinstaller/`、`examples/`），会连 skills/<name>/ 下同名目录一起忽略，导致 add 后 skills/ 内容不进暂存、commit 显示 nothing to commit（实测 2026-12-13）；发布树根 .gitignore 应换成极简缓存规则，把排除规则留在 skills/<name>/.gitignore 内。
 
 # ③ 【不可跳过】在发布树提交，并把提交推到远端默认分支
 #    gh skill publish 只打 tag + 建 release，不会把本地提交推到远端（2026-11-11 实测）。
@@ -143,7 +145,7 @@ git worktree add --detach <发布目录> "origin/$BRANCH"
 #    通路结论只对当步有效（实测 2026-11-20）：同一仓库读阶段（clone）直连超时、顶 IP 可用，一小时后 push 阶段直连可用、顶 IP 反而死——每个写动作前重新探测，不复用读阶段结论。
 git -C <发布目录> add -A
 git -C <发布目录> commit -m "<技能名> vX.Y.Z — <本次改动摘要>"
-git -C <发布目录> push origin "HEAD:$BRANCH"
+git -C <发布目录> push origin "HEAD:refs/heads/$BRANCH"   # detached HEAD 下必须用完整 refname，写 HEAD:$BRANCH 会报 not a full refname（实测 2026-12-13）
 
 # ④ 校验（warning 可接受、error 必改）
 gh skill publish --dry-run <发布目录>
@@ -230,6 +232,10 @@ grep -rlE "apps\.googleusercontent\.com|GOCSPX-|sk-[A-Za-z0-9]{20,}" skills/
 ```
 !**/pdfjs-dist/build/
 ```
+
+另见发布树根 `.gitignore` 的无锚点规则误伤 `skills/<name>/`（端到端流程 ② 步的硬坑）。
+
+**⑤ 新建仓库时 `gh repo create` 不支持 `--topic`**（实测 2.106.1，报 unknown flag）：主题用 `gh repo create <repo> --public --description <desc>` 建库后，再 `gh repo edit <repo> --add-topic agent-skills` 单独加；description 也在 repo create/edit 里设。
 
 **⑤ 静默假绿：publish 返回 0 却没建 release（2026-11-10 实测）**：本机用 `env VAR=... gh ...`、`timeout ... gh ...` 包装，或把输出重定向到文件时，`gh skill publish --tag vX.Y.Z .` 会**零输出、退出码 0、但不创建任何 release**。这不是凭证权限问题（scopes 含 `repo`），而是包装方式让这条 preview 命令在非交互终端里提前静默退出。正确写法是 shell **直接变量赋值前缀**，输出走终端或 `tee`：
 

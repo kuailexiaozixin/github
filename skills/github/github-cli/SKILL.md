@@ -25,7 +25,7 @@ ls "$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"   # 直接按已知安装
 gh --version                       # 若上一步无输出而这条却成功，说明 PATH 里有第三份，以它为准
 ```
 
-**动作**：本机有两份 gh 安装（`C:\Users\<用户名>\AppData\Local\Programs\gh\bin\gh.exe` 与 `D:\WPS*\gh\bin\gh.exe`，实测同为 2.101.0 (2026-09-15)、同为 42755384 字节；两份是**彼此独立的拷贝**（实测文件记录与所在卷都不同，不是链接），换版本要两份一起换，只换一份就会出现两个版本并存），2026-09-25 实测**两个目录都不在 PATH 里**（`where gh` 无输出）；**2026-11-10 复测用户 PATH 的最后一项已含 gh 的 bin 目录（写于当日 07:04）**，新进程 `where gh` 能解析到，但 07:04 之前启动的终端继承旧环境、裸敲 `gh` 仍报「无法识别」。两天的结论都是「不要赌 PATH」，只是原因不同。跨技能统一用变量指向一份：
+**动作**：本机有两份 gh 安装（`C:\Users\<用户名>\AppData\Local\Programs\gh\bin\gh.exe` 与 `D:\WPS*\gh\bin\gh.exe`，版本/字节/哈希读数见 `references/environment.md`；两份是**彼此独立的拷贝**（实测文件记录与所在卷都不同，不是链接），换版本要两份一起换，只换一份就会出现两个版本并存），2026-09-25 实测**两个目录都不在 PATH 里**（`where gh` 无输出）；**2026-11-10 复测用户 PATH 的最后一项已含 gh 的 bin 目录（写于当日 07:04）**，新进程 `where gh` 能解析到，但 07:04 之前启动的终端继承旧环境、裸敲 `gh` 仍报「无法识别」。两天的结论都是「不要赌 PATH」，只是原因不同。跨技能统一用变量指向一份：
 
 ```bash
 export GH="$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"    # 之后本文件里的 gh 都指它
@@ -34,7 +34,7 @@ export GH="$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"    # 之后本文�
 
 两处版本不一致时，先用带绝对路径的那份继续，别互相"更新"对方。
 
-换版本时两份拷贝要一起换，换完用哈希确认一致（2026-09-25 升级后实测两份同为 2.101.0、同 42755384 字节、SHA-256 同为 `df050891…`）：
+换版本时两份拷贝要一起换，换完用哈希确认一致（版本/字节/SHA 读数见 `references/environment.md`）：
 
 ```bash
 python -c "import hashlib,glob,os;f=[os.path.expanduser(r'~\AppData\Local\Programs\gh\bin\gh.exe')]+glob.glob(r'D:\WPS*\gh\bin\gh.exe');[print(hashlib.sha256(open(x,'rb').read()).hexdigest()[:16],x) for x in f]"

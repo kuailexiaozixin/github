@@ -23,8 +23,8 @@ description: "GitHub 推送与认证子技能——把本地提交可靠地交�
 
 **动作**：**先按绝对路径绑变量，别赌 PATH。** 2026-11-10 复测：用户 PATH 的最后一项已是 `C:\Users\<用户名>\AppData\Local\Programs\gh\bin`（写于当日 07:04），新进程 `where gh` 解析得到；但 07:04 之前启动的终端（PowerShell 会话、IDE 内置终端）继承的是旧环境，裸敲 `gh` 仍报「无法将 gh 项识别为 cmdlet」。**「PATH 里有了」与「当前窗口能用」是两件事**，而当前窗口属于哪一类无法自证，所以一律绑绝对路径，两条分支都成立。2026-09-25 那天两条命令都是空输出，结论相同、原因不同。两份安装：
 
-- `C:\Users\<用户名>\AppData\Local\Programs\gh\bin\gh.exe`，gh version 2.101.0 (2026-09-15)——常规调用用这份
-- `D:\WPS*\gh\bin\gh.exe`，与上一份同版本、同字节数 42755384（SHA-256 前缀同为 `df050891`，2026-11-10 复核仍一致），是解压副本。同目录的 `gh.zip` 是升级前的旧包，与现在的 exe 不对应，别拿它回滚。
+- `C:\Users\<用户名>\AppData\Local\Programs\gh\bin\gh.exe`——常规调用用这份（版本读数见 `references/environment.md`）
+- `D:\WPS*\gh\bin\gh.exe`，与上一份同版本同哈希（读数见 `references/environment.md`），是解压副本。同目录的 `gh.zip` 是升级前的旧包，与现在的 exe 不对应，别拿它回滚。
 
 先固定一个变量再执行本技能所有命令，避免每条命令重复路径：
 
