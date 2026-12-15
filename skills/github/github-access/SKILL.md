@@ -26,7 +26,9 @@ description: "GitHub 访问与克隆子技能——国内网络下把代码取�
 | 要发布产物（exe/zip/deb） | `gh release download` | 浏览器手点、curl 猜直链 |
 | 要某次 CI 构建的输出 | `gh run download <run-id>` | 从 release 里找（可能没上传） |
 
-**出口**：确定了一类，进第 2 步。判不出来就问用户"要本地跑还是只看"，这是两条不同的通道成本。
+取内容的成本梯度：**免克隆读 < 稀疏+精准克隆 < 全量克隆**。判需求时除"要不要本地跑"外，还要问一句"要整个仓库还是只要某几个目录、要不要钉到某个版本"——大仓库或只需部分目录时，先走第 4 步免克隆读或第 3 步稀疏克隆，不要默认整仓。
+
+**出口**：确定了一类，进第 2 步。判不出来就问用户"要本地跑还是只看、要全部还是部分目录、要不要钉版本"，这是三条不同的通道成本。
 
 ## 2 选通道：三条都当场探，按结果挑一条（没有固定优先次序）
 
@@ -38,16 +40,18 @@ curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" --connect-timeout 5 http
 git ls-remote https://github.com/<owner>/<repo>.git        # 克隆类请求的最终判据
 ```
 
-**动作**：三条通路各自独立探测，**用哪个客户端就先用哪个客户端探**——要 `git clone/fetch/push` 就用 `git ls-remote` 探，不要用 `curl` 的 200 代替（2026-11-10 实测过 `curl` 通而 `git` 不通的同一秒）。探的顺序按成本排：直连 → 代理（先扫常见端口）→ 顶 IP。顶 IP 时 git 要用 `-c http.curloptResolve=github.com:443:<IP>`，**不要用 `url.<ip>/.insteadOf`**（后者在当前网络下六个 IP 全失败，机制见 `references/access.md` 第四节末）。IP 由 `probe_github_net.py` 当场发现（DoH → 同段邻居 → meta 采样），不要抄 access.md 表里固定地址；该表仅作历史参考，超过两周即失效。
+**动作**：三条通路各自独立探测，**用哪个客户端就先用哪个客户端探**——要 `git clone/fetch/push` 就用 `git ls-remote` 探，不要用 `curl` 的 200 代替（实测过 `curl` 通而 `git` 不通的同一秒）。探的顺序按成本排：直连 → 代理（先扫常见端口）→ 顶 IP。顶 IP 时 git 要用 `-c http.curloptResolve=github.com:443:<IP>`，**不要用 `url.<ip>/.insteadOf`**（后者在当前网络下六个 IP 全失败，机制见 `references/access.md` 第四节末）。IP 由 `probe_github_net.py` 当场发现（DoH → 同段邻居 → meta 采样），不要抄 access.md 表里固定地址；该表仅作历史参考，超过两周即失效。
 
 **产出**：一个可用通道（直连 / 顶 IP / 代理），以及它的适用范围——`--resolve` 只对显式写了该 host 的命令生效。
 
 **出口**：`git ls-remote` 有输出即通道打通。**gh 与 git 是两条路**：`gh` 打 `api.github.com` 且用自己的解析结果，`--resolve` 和 hosts 文件对它无效，所以顶 IP 只影响 `git`/`curl`。gh 那条不通时按需要什么选替代：只要 REST 那份 JSON，就用顶 IP 的 curl 直接取端点（写法见 `../references/access.md` 第四节末段）；需要 gh 子命令自己的产出（`gh pr checks`、`gh run view --log` 这类没有对应 REST 字段的），只能挂代理让 gh 本身走通。
 
-## 3 克隆整仓
+## 3 克隆：先定范围，再定版本
+
+整仓克隆不是默认动作。先在"只要部分目录（稀疏）"与"必须整仓（全量）"之间选，再决定是否把版本钉到 tag/分支/SHA（精准）。成本顺序：免克隆读（第 4 步）< 稀疏+精准 < 全量；大仓库或只需少数目录时优先稀疏+精准。
 
 ```bash
-# 首选：gh 版克隆——协议按 gh config，fork 会自动把上游加成 upstream 远端
+# 全量克隆——协议按 gh config，fork 会自动把上游加成 upstream 远端
 gh repo clone <owner>/<repo>                       # 省略 OWNER 时用当前登录账号
 gh repo clone <owner>/<repo> 本地目录              # 指定落地目录
 gh repo clone <owner>/<repo> -- --depth=1          # git clone 的参数放 -- 之后
@@ -55,14 +59,16 @@ gh repo clone https://github.com/<owner>/<repo>    # 写了协议就按写的来
 gh repo clone <owner>/<repo> --no-upstream         # 克隆自己的 fork 时不挂 upstream
 gh repo clone <owner>/<repo> -u origin2            # 改 upstream 远端名（值可为 @owner）
 
-# 传输量大时
-git clone --depth 1 https://github.com/<owner>/<repo>.git                  # 只要最新提交
-git clone --single-branch --branch <分支> <url>                            # 只要一条分支
-git clone --filter=blob:none --sparse <url> && git -C <repo> sparse-checkout set <目录>
+# 传输量大时（按需求三选一，不要默认全量）
+git clone --filter=blob:none --sparse <url> && git -C <repo> sparse-checkout set <目录>  # ① 只要部分目录（优先）
+git clone --branch <tag或分支> --depth 1 <url>                            # ② 要钉版本（精准，见下节）
+gh repo clone <owner>/<repo> -- --depth=1                                  # ③ 确实要整仓：只取最新提交
 git fetch --unshallow                                                       # 浅克隆补回完整历史
 ```
 
-#### 稀疏克隆：只把需要的目录落到工作区（大仓库专用）
+何时仍要全量：改动分散在多个目录、要跑完整测试套件、要在未 checkout 的目录里搜索/引用、或仓库本身很小——这时稀疏的按需补拉反而更慢。
+
+#### 稀疏克隆：只把需要的目录落到工作区（大仓库优先）
 
 `--sparse` 单独用只是在工作区做路径过滤，文件对象仍会全部下载；真正省流量必须配 `--filter=blob:none`（partial clone：服务端先不传 blob，git 用到时按需补拉）。两者组合才有意义。
 
@@ -101,7 +107,7 @@ git -C <repo> sparse-checkout set --no-cone '/*' '!/docs/' '/docs/need.md'
 
 #### 精准拉取：把版本钉到指定 tag / 分支 / SHA
 
-"精准"指不取默认分支最新，而是明确取某个 ref 的内容。按要拿到什么选：
+"精准"是**版本维度**（与稀疏的"范围维度"正交，两者可叠加），目的不是省流量而是可复现——取到的必须是明确指定的 ref，不是默认分支当时的最新。与稀疏叠加时先建 partial clone 再 fetch 指定 SHA。按要拿到什么选：
 
 ```bash
 # 克隆时就要指定版本
@@ -119,7 +125,7 @@ gh repo read-file <path> --repo <owner>/<repo> --ref <tag|分支|SHA>
 gh api "repos/<owner>/<repo>/contents/<path>?ref=<SHA>" --jq .content | base64 -d
 ```
 
-**出口**：`git -C <repo> rev-parse HEAD` 与请求的 ref 解析值一致——用 `git rev-parse '<tag>^{commit}'` 取 tag 指向的提交再比对。tag 分轻量/附注两种，附注 tag 直接 `rev-parse <tag>` 得到的是 tag 对象本身，必须加 `^{commit}` 才是提交。参数细节与 Windows 坑见 `../references/access.md` 第五节末。
+**出口**：`git -C <repo> rev-parse HEAD` 与请求的 ref 解析值一致——用 `git rev-parse '<tag>^{commit}'` 取 tag 指向的提交再比对。tag 分轻量/附注两种，附注 tag 直接 `rev-parse <tag>` 得到的是 tag 对象本身，必须加 `^{commit}` 才是提交。参数细节与 Windows 坑见 `../references/access.md` 的「稀疏克隆与精准拉取的参数细节」小节。
 
 
 **动作**：慢/中断时先加传输参数而不是重来：`git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=120 clone ...`（写成 `-c` 前缀做单次试验，确认有效再 `--global`）。顶 IP 克隆要 `git -c url.https://<IP>/.insteadOf=https://github.com/`，这条路在 github-push 里有已验证的脚本。
@@ -128,7 +134,7 @@ gh api "repos/<owner>/<repo>/contents/<path>?ref=<SHA>" --jq .content | base64 -
 
 **产出**：本地仓库目录 + `git log -1` 有目标提交。
 
-**出口**：`git -C <repo> rev-parse HEAD` 与远端 `git ls-remote` 的 SHA 一致。克隆的是 fork 时还要多看一眼 `git remote -v`：`upstream` 是否存在、指向哪个仓库，以及默认仓库是否已按上段纠正到你的分支库——否则下一条 `gh issue comment` 会写到别人的仓库上。只要部分目录时先 `sparse-checkout set` 再看文件是否存在，别在没 checkout 的目录里 grep 到空结果就断定"代码里没有"。
+**出口**：先确认范围对了（稀疏时 `sparse-checkout list` 含目标目录，`ls` 能看到文件），再确认 `git -C <repo> rev-parse HEAD` 与远端 `git ls-remote` 的 SHA 一致；钉版本时按上方 tag/SHA 判据比对。克隆的是 fork 时还要多看一眼 `git remote -v`：`upstream` 是否存在、指向哪个仓库，以及默认仓库是否已按上段纠正到你的分支库——否则下一条 `gh issue comment` 会写到别人的仓库上。只要部分目录时先 `sparse-checkout set` 再看文件是否存在，别在没 checkout 的目录里 grep 到空结果就断定"代码里没有"。
 
 ## 4 不克隆取内容
 
@@ -192,51 +198,8 @@ gh attestation verify 目标文件 --repo <owner>/<repo>         # 再验证明�
 
 **TLS 后端替换（受限/沙箱环境专用）**：若报错是 `schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS`（安全包中没有可用的凭证）——典型于沙箱/受限运行环境把系统证书存储对该进程隔离了，直连与挂代理（CONNECT 隧道其实已建立）都会失败。这时把 git 的 TLS 后端从默认 schannel 换成 openssl 并显式喂 CA bundle，命令与边界见 `references/access.md` 第五节末。此招只救 `git`；`gh` 是 Go 二进制自带 TLS + 系统根证书，通常不受此隔离影响，仍按第 5 步挂代理走通。
 
-## 7 浏览器打不开 GitHub：诊断 → 修复 → 验证（系统代理/DNS 配置层）
+## 7 浏览器打不开 GitHub（系统配置层，已下沉）
 
-**输入**：用户说"浏览器打不开 GitHub / 无法访问 GitHub 网站"，或第 6 步升到顶仍不通、怀疑是系统配置问题。
-
-**边界**：浏览器取代理走的是**系统配置层**，与 git/gh 各自的配置互不相通——所以会出现"浏览器不行但 git 通"、"git 通但 gh 不通"这类错位。修复只动三处系统配置，不碰 git/gh 自己的配置：
-
-1. WinINET 用户代理（注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 ProxyEnable / ProxyServer / AutoConfigURL / ProxyOverride）——Edge/Chrome 默认从这里取代理；ProxyServer 有整串与按协议分段两种形态，分段缺 https 段时浏览器对 https 站点直连
-2. 系统 DNS 与 hosts 文件里指向 GitHub 域名的钉死行
-3. WinHTTP（服务层代理，`netsh winhttp show proxy` 可见；不影响浏览器，但会让后台服务/更新连不上）
-
-**动作（诊断，只读零改动）**：
-
-```bash
-python github-access/scripts/repair_github_net.py
-```
-
-（路径相对技能根目录，即本文件同目录下的 `scripts/repair_github_net.py`。）打印：WinINET 当前值与分段拆解、本机代理端口扫描、系统 DNS 与 DoH 对五个 GitHub 域名的解析对比及 443 连通、hosts 钉死行、CONNECT 穿透测试、浏览器等效测试（PowerShell 读 WinINET 设置请求 `https://github.com`），最后给出 findings 与按归因排好序的修复计划。端口、DNS、IP 全部当场探测，不预设优先级，不要照抄任何固定值。
-
-**动作（修复，照诊断计划逐条执行；每次 --apply 前自动备份到 `~/.github-repair-backups/`）**：
-
-```bash
-python github-access/scripts/repair_github_net.py --apply repoint-proxy --port <诊断里 OPEN 的端口>   # 代理端口已换：改写 ProxyServer 并补齐缺失的 https 段
-python github-access/scripts/repair_github_net.py --apply enable-proxy  --port <端口>                # 代理客户端在跑但系统代理没启用：启用（写前先 CONNECT=200 复检）
-python github-access/scripts/repair_github_net.py --apply disable-proxy                              # 代理客户端已弃用：关系统代理并清残留 ProxyServer
-python github-access/scripts/repair_github_net.py --apply clear-pac                                  # PAC 脚本失效：清 AutoConfigURL
-python github-access/scripts/repair_github_net.py --apply flushdns                                   # 刷新 DNS 缓存
-python github-access/scripts/repair_github_net.py --apply set-dns                                    # 系统 DNS 换公共 DNS（默认路由网卡）——需管理员
-python github-access/scripts/repair_github_net.py --apply clean-hosts                                # 只删 hosts 里解析到 GitHub 域名且 443 实测已死的行——需管理员
-python github-access/scripts/repair_github_net.py --apply reset-winhttp                              # 清 WinHTTP 服务层代理残留——需管理员
-```
-
-repoint/enable 写注册表前先对目标端口做 CONNECT=200 复检，复检不过就不写——**绝不把系统代理指向没在监听的端口**；这两类顺带清 AutoConfigURL（PAC 与静态代理互斥）。一次只执行一个动作，跑完再诊断，不要一把梭全 apply。
-
-**产出**：修复后的系统配置 + `~/.github-repair-backups/` 里的备份（backup.json + hosts.bak）+ 验证结果。
-
-**出口**：脚本浏览器等效测试通过（退出码 3），并请用户**在真浏览器里开一次 https://github.com 确认**——PowerShell 测试与浏览器同读 WinINET，但 PAC/扩展/浏览器自带代理设置仍可能不同，真浏览器是最终判据。仍不通时把退出码 4 与诊断输出如实交用户，不要反复 apply。
-
-| 退出码 | 含义 |
-|---|---|
-| 0 | 通路本来就健康，无需修复（plan 模式不改任何东西） |
-| 2 | 已给出修复计划，未做任何改动 |
-| 3 | 修复已执行且验证通过 |
-| 4 | 修复已执行但验证仍不通过 |
-| 5 | 用法错误（缺 --port）或权限不足（set-dns/clean-hosts/reset-winhttp 需管理员） |
-
-**红线**：改系统配置的动作执行前必须向用户确认，说明会改什么、备份在哪、如何回滚（把 backup.json 的值写回注册表，hosts 用 hosts.bak 覆盖回去）；clean-hosts 只删指向已死 IP 的 GitHub 行，绝不动其他域名。防火墙/安全软件拦截、代理客户端自身故障、运营商侧问题不在脚本能力内，诊断到这类归因时如实交用户，不要硬修。
+诊断与修复 WinINET 系统代理、系统 DNS/hosts 钉死、WinHTTP 的完整流程（含 `repair_github_net.py` 诊断脚本、8 个 `--apply` 动作、备份回滚与退出码表）在 `references/network-repair.md`。入口：浏览器打不开但 git/gh 可能通、或§6 升到顶仍不通；只改系统配置层，不碰 git/gh 自身配置。改系统配置前必须向用户确认并说明回滚方式。
 
 **红线**：`http.sslVerify=false` 会去掉中间人防护，只在自签证书的企业代理环境里针对单条命令用（`git -c`），绝不写进 `--global`；不要为了拉一个仓库把全局 git 配置改掉，会影响其它仓库的推送。

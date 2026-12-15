@@ -4,41 +4,60 @@
 
 > **运行时依据**：本节所有 IP 都是**历史测量值（带日期）**，**仅用于理解 GitHub 前端分布**，**不是脚本运行时挑 IP 的来源**。推送/访问时一律由 `probe_github_net.py` 当场重新发现（DoH → 同段邻居 → meta 采样）。**任何 IP 只在当次探测有效，不跨会话、不跨小时**——不要抄本节地址写进脚本，也不要复用上一次运行得到的 IP 列表。
 
-## 一、按 host 分列的可用 IP（2026-12-10 10:40 复测）
+## 零、术语速查（读判据前先看这里）
 
-`--resolve <host>:443:<ip>` 逐 IP 取一次真实资源，记录 HTTP 状态码与总耗时。判读规则写在表格后面，先看完表格再看规则。
+| 术语 | 一句话 | 在本技能里的位置 |
+|---|---|---|
+| **客户端 / 连接栈** | curl / git / gh 各有自己的 DNS 解析、TCP 连接与 TLS 协商实现，这一整条链路叫连接栈；一条通不代表另一条通 | 判据必须"用要用的客户端探"：推代码用 `git ls-remote`，取 REST 用 curl，gh 子命令只能 gh 自己探 |
+| **顶 IP** | 跳过域名解析，把 `host:443` 直接映射到一枚 IP（curl 用 `--resolve`，git 用 `-c http.curloptResolve`）；只绕解析层，不绕代理 | §一分组、§四两套写法、push §2 的 `curloptResolve` 对照 |
+| **同 /24 邻居** | IP 前 24 位相同的一段地址（如 `140.82.112.x`）；GitHub 前端按段部署，DNS 给的 IP 不通时同段其他枚可能通 | `probe_github_net.py` 的 `same_segment_neighbors()` |
+| **SHA** | commit 的 40 位十六进制对象 ID（`b6770c8…`）；`ls-remote` 打印出 SHA = 远端真的应答了 ref，比 HTTP 200 更贴近"能 push" | push §2 出口、access §五出口 |
+| **DNS 解析层 vs 连接层** | 解析层把域名换成 IP（系统 DNS / DoH / hosts）；连接层拿 IP 建 TCP+TLS。`insteadOf` 只改 URL 字符串、仍走原域名解析，`curloptResolve` 在连接层给映射——这就是六枚 IP 成败相反的原因 | §五"两套写法不能互相代替"、push §2 对照表 |
+| **系统代理** | WinINET/WinHTTP 用户配置或环境变量声明的转发端口；git 读 `http.proxy`（环境变量+全局配置）、curl 读 `HTTPS_PROXY`、gh 读环境变量但不读 git 配置 | §三三类配置源表、`probe_github_oneclick.py` 的 `system_proxy()` |
+| **镜像 / 前缀站** | 把请求转发到中转服务器的 URL 前缀（如 `ghfast.top/<完整 GitHub URL>`）；只绕路径不绕协议，取回内容必须验 | §三表格与"只取公开产物、取回必验"红线 |
 
-**这一节是历史快照，不是运行时数据源。** 所有 IP 都是 2026-12-10 的读数，只用于理解 GitHub 前端分布与"读数会变"这件事。**同一天相隔 15 分钟（10:25 → 10:40）复测，`github.com` 直连就从 000（6s 超时）变成 200（1.1s）、`git ls-remote` 从 21s 超时变成成功**——而 DNS 解出的 IP 两次都是 `57.155.223.240`（没变），变的只是通路状态。这是"任何读数只在当次有效"最直接的证据：**下一次绝不能照搬本表**。正确顺序：先按主线 SKILL 第 4 步自检、查 `git config --global --get http.proxy`，再按第二节探直连，最后才决定是否顶 IP。
+## 一、按 host 分列的前端分布（结构判据，非运行时数据源）
 
-| host | 候选 IP | 实测状态（2026-12-10 10:40） | 用途判定 |
-|---|---|---|---|
-| `github.com` | `57.155.223.240`（当日 DNS 解出） | 直连 200（1.1s）；顶 IP 200（1.6s）；git `curloptResolve` 返回 HEAD | 可用。注意 10:25 同一 IP 直连还是 000——状态随时变 |
-| `github.com` | `20.205.243.166` | 200，2.7s | 可用，优先级高 |
-| `github.com` | `140.82.112.3` | 200，12.0s | 可用，但慢（10:25 同 IP 是 3.8s） |
-| `github.com` | `140.82.113.4` | 200，12.0s | 可用，但慢 |
-| `github.com` | `57.155.223.237` | 000（4s 超时） | 同段邻居不通，别用 |
-| `api.github.com` | `20.205.243.168`（当日 DNS 解出） | 直连 200（0.35s） | 可用：REST API，无需顶 IP |
-| `raw.githubusercontent.com` | `185.199.108.133`–`185.199.111.133` | 取真实文件 200；根路径 301 | 可用：raw 文件 |
-| `objects.githubusercontent.com` | 同上四个 `185.199.1xx.133` | 与 raw 同一组 anycast IP | 可用 |
-| `codeload.github.com` | `20.247.166.65`（10:40 DNS 解出） | 301（根路径，正常） | 可用：`/archive/...tar.gz`；DNS 10:25 还是 `20.205.243.165`，一天内就变 |
+**设计立场：动态发现优于静态 hosts 列表。** 网络上流传的"GitHub hosts 列表"（各类定时更新仓库、hosts 同步工具）本质是过期快照：下达时可用、到用户机器上可能已失效；本技能一律用运行时 DoH + 官方 meta 段采样当场发现候选，不内置、不推荐、不分发任何静态列表。用户若自行使用静态 hosts，按§二的块标记+备份原则管理。
 
-2026-12-10 10:40 系统 DNS 解析结果：`github.com`→`57.155.223.240`、`api.github.com`→`20.205.243.168`、`raw.githubusercontent.com`→`185.199.108–111.133`、`codeload.github.com`→`20.247.166.65`、`objects.githubusercontent.com`→`185.199.108–111.133`。**连 DNS 结果本身也在变**（codeload 一天内换了地址），所以本表只作理解用，不作运行时依据。
+GitHub 各 host 有各自的一组前端 IP，**本机可达性不是机器属性、是当场状态**：出现过同一 IP、同一 DNS 解析结果，相隔 15 分钟直连从超时翻转成 200。因此本节只讲**哪些 host 要分开处理**这种稳定结构，`--resolve` 用的候选 IP 一律由 `probe_github_net.py` 当场重新发现（DoH → 同段邻居 → meta 采样），不写死、不跨会话复用。
+
+| host 组 | 结构判据（稳定） | 用法 |
+|---|---|---|
+| `github.com` | web 前端分散在多段地址，其中混有 api 前端 | 顶 IP 时按 host 分组选，选错前端表现为 400/301 而非超时 |
+| `api.github.com` | 独立于 web 的前端组 | `gh` 与 REST 走这里；`gh` 是否可用取决于它，与 curl 能否 `--resolve` 无关 |
+| `raw.githubusercontent.com` / `objects.githubusercontent.com` | 同一组 anycast 前端 | raw 文件与大对象；根路径返回 301 属正常 |
+| `codeload.github.com` | 独立前端，DNS 解析会变 | tarball 下载；用 `/archive/...tar.gz` 真实路径验证，不看根路径 |
 
 ### 判读规则
 
-1. **每个 host 有自己的一组前端 IP，不能混用。** 140.82.112/113/114/116 段与 20.205.243 段里既有 web 前端也有 api 前端，用错的表现是 301（被踢到别的 host）或 400/404，**不是网络故障**——这时换 IP 没用，要换 host 对应的那一组。实测 `20.205.243.168` 顶 `github.com` 回 400（它是 api 前端）。
+1. **每个 host 有自己的一组前端 IP，不能混用。** web 前端与 api 前端分属不同地址段，用错的表现是 301（被踢到别的 host）或 400/404，**不是网络故障**——这时换 IP 没用，要换 host 对应的那一组。
 2. **`404`/`400`/`301` 与 `000` 是两件事。** 前者说明 TCP+TLS+HTTP 全程走通、只是这个前端上没有该资源、被重定向，或协议/前端不匹配，属"可用但要换 host/看具体资源"；`000`（curl 无状态码）才是连不上。
 3. **`--resolve` 只对显式指定该 host 的命令生效。** `git clone` 会同时打 `github.com`（智能协议）与 `objects.githubusercontent.com`（大对象），只顶一个会中途失败；`gh` 走 `api.github.com`，`--resolve` 是 curl 参数、对 gh 不适用；**挂代理时**域名由代理侧解析，本机 hosts 也不参与。所以「gh 打不通」的正确顺序是：先按第三节挂 `HTTPS_PROXY` 重试 gh，只有直连与代理两条都不通时才退回 curl 顶 IP，写法见第四节末段。**不要把「gh 不吃 curl 的 --resolve」误读成「gh 在这台机器上走不通」**——`gh` 是否可用取决于它走的 `api.github.com` 通不通，与 curl 能否 `--resolve` 是两回事。
-4. **读数随时失效，而且可能几分钟内就翻转。** 本表 10:25 与 10:40 的对比就是实例：同一 IP、同一 DNS，直连结果相反。所以**任何 IP 和端口状态只在当次探测有效，下次运行必须重探**，不要跨会话、跨小时复用，也不要拿本节的地址写进脚本。挂上代理时**不要**再用 `--resolve`：代理会自己选路，顶 IP 只会绕过代理。
+4. **读数随时失效，而且可能几分钟内就翻转。** 出现过同一 IP、同一 DNS，直连结果相反的情况。所以**任何 IP 和端口状态只在当次探测有效，下次运行必须重探**，不要跨会话、跨小时复用，也不要拿本节的地址写进脚本。挂上代理时**不要**再用 `--resolve`：代理会自己选路，顶 IP 只会绕过代理。
 
 ## 二、重测步骤（约 30 秒，只读请求，不落凭证）
+
+### DNS 层诊断（§6 升级顺序第 2 级，别跳到顶 IP）
+
+顶 IP 之前先判解析层，三种形态的判据与处置不同：
+
+| 形态 | 判据 | 处置 |
+|---|---|---|
+| 解析到劫持 IP | `nslookup github.com` 给出的 IP 不属于 GitHub 官方段（用 `probe_github_net.py --resolve github.com` 的 DoH 结果对照） | 优先 DoH 换真地址；应急可写 hosts，但 IP 会变、不要长期留 |
+| NXDOMAIN / 解析超时 | `nslookup` 报 `can't find` 或超时，而 DoH 能解析 | 系统 DNS 被污染/不可用；用 DoH 结果直连或顶 IP，不改 hosts |
+| 解析正确但连接失败 | DoH 与系统 DNS 给出同一批 IP，`curl` 仍超时或 000 | 不是 DNS 问题，是连接层/TLS 层；按 §一判读规则与第五节 TLS 兜底走 |
+
+本机 DNS 缓存会掩盖修复结果：`ipconfig /flushdns`（Windows）清缓存后再复测，不要清一次就判定"改 hosts 没用"。这些动作都属系统设置层，需用户本人执行；智能体只诊断、报告现象与建议。
+
+**hosts 写入的最佳实践（用户手动改或脚本改都遵循）**：所有新增行放进一对带标记的行之间（如 `# >>> github-hosts-begin` / `# <<< github-hosts-end`），使整块可一眼识别、整体删除即还原；写入前先备份原 hosts，回滚时整块删除或覆盖备份。不要零散插行——散落的钉死行日后无法与系统/其他软件写入的内容区分，`clean-hosts` 只能按"指向已死 IP 的 GitHub 行"逐条删，容易漏。技能脚本的 `--apply clean-hosts` 已自带备份（`~/.github-repair-backups/hosts.bak`）与按死 IP 判定，但用户自己粘贴静态 hosts 列表时仍应按块标记+备份来做。
 
 ```bash
 # 1) 先看直连是否本来就通（通的话不用管 IP 池）
 for h in github.com api.github.com raw.githubusercontent.com codeload.github.com; do
   printf '%-28s ' "$h"; curl -s -o /dev/null -w "%{http_code}\n" --connect-timeout 5 "https://$h/"
 done
-# 2026-12-10 两次读数对比：github.com 10:25 为 000、10:40 为 200（同一 DNS IP！）；api 一直 200；raw/codeload 根路径 301
+# 读数会翻转：同一 DNS IP 的 github.com 可在超时与 200 之间来回切换；raw/codeload 根路径 301 属正常
 
 # 2) 不通或很慢时，逐 IP 顶住真实资源再测（换 host 就换 URL 与 IP 段）
 #    候选 IP 用探针当场发现，不要照抄固定列表。先取候选，再逐个顶住测：
@@ -48,7 +67,7 @@ for ip in <探针发现的候选 IP>; do   # 把上一行输出的每一枚 IP �
   curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" --connect-timeout 4 --max-time 12 \
     --resolve github.com:443:$ip https://github.com/cli/cli
 done
-# api.github.com 用 https://api.github.com/repos/cli/cli；2026-12-10 直连 200，无需顶 IP
+# api.github.com 用 https://api.github.com/repos/cli/cli；api 前端通常无需顶 IP
 # raw 用 https://raw.githubusercontent.com/cli/cli/trunk/README.md 顶 185.199.108–111.133
 
 # 3) 记下"host + IP + 状态码 + 日期"，回填第一节表格，替换旧行而不是追加
@@ -57,17 +76,15 @@ nslookup github.com     # 一并记录当日 DNS 结果，判断是不是解析�
 
 **出口**：每个 host 至少有一个 IP 返回该类资源应得的状态（web/api/raw 200；objects 允许 404）。全部候选都拿不到时不是 IP 池的问题，按第五节走代理。
 
-## 三、镜像与代理前缀（2026-12-10 10:40 复测）
+## 三、镜像与代理前缀（机制判据，非运行时状态）
 
-**本机代理状态是运行时状态，只能当场探，写进文档只会过期。** 2026-12-10 两次复测（10:25、10:40）均为：env 代理变量全空、`git config --global --get http.proxy` 为空、常见端口（7897/7890/7896/7891/1080/1081/10808/10809/8080/8888/33210/2080）全部 CLOSED。历史上这台机器曾出现过 7897 在监听、git 全局配置带代理的情况——**时有时无，所以每次都要重探，不要把任何一次读数当机器属性。**
+**本机代理状态是运行时状态，只能当场探，写进文档只会过期。** 出现过"env 与 git 全局配置全空、常见端口全关"的状态，也出现过代理在监听、git 全局配置带代理的状态——**时有时无，每次都要重探，不要把任何一次读数当机器属性。**
 
-| 方案 | 2026-12-10 10:40 实测 | 用法与风险 |
-|---|---|---|
-| 本地代理常见端口 | 全部 CLOSED、env 与 git 全局配置均为空 | 端口由本机代理客户端决定（Clash/v2ray/系统代理各不相同）且随时会改；要用先扫端口再用 `curl -x http://127.0.0.1:<端口> -sI https://github.com` 验证；按第四节脚本探 |
-| `ghfast.top` 前缀 | **可用**（取 cli/cli README 回 200，6284 字节，1.3s） | `https://ghfast.top/<完整 GitHub URL>`，用于 release 直链与 raw 文件 |
-| `gh-proxy.com` 前缀 | **可用**（回 200，6284 字节）；历史上返回过截断文件，仍按"不稳定"对待 | 用它必须做运行验证（大小/哈希/可执行） |
-| `ghproxy.com`、`hub.fastgit.xyz`、`gh.api.99988866.xyz` | **失效**（000） | 不要再试，浪费时间 |
-
+| 方案 | 用法与风险（稳定判据） |
+|---|---|
+| 本地代理 | 端口由本机代理客户端决定（Clash/v2ray/系统代理各不相同）且随时会改；先读系统代理配置（`probe_github_oneclick.py` 的 `system_proxy()`）再扫端口，用 `curl -x http://127.0.0.1:<端口> -sI https://github.com` 验证 |
+| `ghfast.top` 前缀 | `https://ghfast.top/<完整 GitHub URL>`，用于 release 直链与 raw 文件；只取公开产物，取回后必须验证 |
+| 其他第三方前缀站 | 不列入推荐：实测出现过域名失效、超时、502 乃至广告/博彩跳转。确需使用时由用户自己填可信前缀，先取公开小样验证（大小/哈希/内容），不要把任何前缀当稳定设施 |
 **代理不是全有全无：git 可能被一条全局配置单独带着走。** 三类进程读三种不同的配置源，误判几乎都出在这里。**但「本机是否真有这条配置」必须当场查**（`git config --global --get http.proxy`），不要把任何一次读数当默认值。
 
 | 通道 | 吃什么配置 | 怎么查 |
@@ -103,7 +120,7 @@ GET /repos/{owner}/{repo}/releases/latest               # 注意：这是 JSON �
 
 ### gh 打不通时：先挂代理重试，仍不通才退回 curl 顶 IP
 
-`gh` 走 `api.github.com`，`--resolve` 是 curl 参数、对 gh 不适用；挂代理时域名由代理侧解析，本机 hosts 也不参与（规则 3）。**但「gh 直连失败」不等于「gh 不可用」**：哪条通只当场探，不照搬任何一次历史读数——2026-12-10 本机无代理但 `api.github.com` 直连 200，`gh` 直连可用（未登录时提示 auth 是凭证问题，不是网络问题）。因此顺序是——
+`gh` 走 `api.github.com`，`--resolve` 是 curl 参数、对 gh 不适用；挂代理时域名由代理侧解析，本机 hosts 也不参与（规则 3）。**但「gh 直连失败」不等于「gh 不可用」**：哪条通只当场探，不照搬任何一次历史读数——`gh` 走 `api.github.com`，该前端直连可用时 `gh` 直连就可用（未登录时提示 auth 是凭证问题，不是网络问题）。因此顺序是——
 
 1. 先扫端口、再**用 shell 直接变量赋值前缀**挂代理重试 gh（不要套 `env` / `timeout` 包装，静默假绿见 `github-skill` 第 7 节）。端口不要写死 7897：
 
@@ -116,10 +133,10 @@ for p in (7897,7890,7896,1080,10808,10809,8080,8888):
 
 # 用上一步探到 OPEN 的端口
 HTTPS_PROXY=http://127.0.0.1:<端口> HTTP_PROXY=http://127.0.0.1:<端口> \
-  "$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe" api user --jq .login
+  "$GH" api user --jq .login   # $GH 按 github-push §0 当场解析
 ```
 
-2026-12-10 两次复测本机都无代理可挂、但 `api.github.com` 直连 200。**端口开没开是每时每刻的状态，不是机器属性**，所以只能当场探，不要写死。
+**端口开没开是每时每刻的状态，不是机器属性**，所以只能当场探，不要写死。
 
 2. 代理也不通，才改用顶 IP 的 curl 取同一个端点：
 
@@ -137,7 +154,7 @@ curl -s --resolve api.github.com:443:<可用IP> -H "Authorization: Bearer $GITHU
   -H "Accept: application/vnd.github+json" https://api.github.com/repos/<owner>/<repo>
 ```
 
-顶 IP 时只看状态码判成败不够：那组 web 前端 IP（140.82.112.3、140.82.113.3、140.82.113.4、140.82.114.3、140.82.116.3、20.205.243.166）对 api 返回 301，看着"有响应"其实拿不到 JSON。出口判据是响应体能解出目标字段，而不只是 2xx/3xx。
+顶 IP 时只看状态码判成败不够：web 前端组对 api 返回 301，看着"有响应"其实拿不到 JSON。出口判据是响应体能解出目标字段，而不只是 2xx/3xx。
 
 ### git 顶 IP 与 curl 顶 IP 是两套写法，不能互相代替
 
@@ -146,7 +163,7 @@ curl -s --resolve api.github.com:443:<可用IP> -H "Authorization: Bearer $GITHU
 | 场景 | 写法 | 实测结论 |
 |---|---|---|
 | curl 取 REST | `curl --resolve api.github.com:443:<IP> ...` | 可用（顶对 api 前端 IP 回 200） |
-| git 的 fetch/push/ls-remote | `git -c http.curloptResolve=github.com:443:<IP> ...` | 可用（2026-12-10 顶 `57.155.223.240`/`20.205.243.166` 均返回 HEAD） |
+| git 的 fetch/push/ls-remote | `git -c http.curloptResolve=github.com:443:<IP> ...` | 可用（顶对 host 前端 IP 返回 HEAD） |
 | 同上，改成 `-c url.https://<IP>/.insteadOf=https://github.com/` | — | **不可用**（报 `Failed to connect to github.com:443`，见 push.md 论证） |
 
 失败机制：`insteadOf` 只改 URL 字符串，git 仍要对**原域名**做一次解析；DNS 被阻断时，连接在拨号前就失败。`curloptResolve` 是在 libcurl 的连接层直接给「域名→IP」映射，不经过系统解析。

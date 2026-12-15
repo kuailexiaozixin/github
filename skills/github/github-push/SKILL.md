@@ -5,14 +5,14 @@ description: "GitHub 推送与认证子技能——把本地提交可靠地交�
 
 # GitHub 推送与认证（push）
 
-本地已 commit，要把提交交到 `github.com` 上并确认远端真的收到了。难点不在 git 命令，而在两件事：一是本机 `gh` 与本地代理**此刻**是否真的可用（**历史读数**，只说明「状态会变」，不能用来推断当前：2026-09-25 那天 `gh` 不在 PATH、五个代理端口全关；2026-11-10 则 gh 目录已进 PATH 但旧终端拿不到、7897 在监听、git 全局配置里还有一条代理；完整读数见 `SKILL.md` 第 3 节）。一律按第 2 步当场探测。二是推送通道（`github.com`）与核对通道（`api.github.com`）是两个独立域名，一条不通不代表另一条不通。
+本地已 commit，要把提交交到 `github.com` 上并确认远端真的收到了。难点不在 git 命令，而在两件事：一是本机 `gh` 与本地代理**此刻**是否真的可用（**历史读数**，只说明「状态会变」，不能用来推断当前： 那天 `gh` 不在 PATH、五个代理端口全关； 则 gh 目录已进 PATH 但旧终端拿不到、7897 在监听、git 全局配置里还有一条代理；完整读数见 `SKILL.md` 第 3 节）。一律按第 2 步当场探测。二是推送通道（`github.com`）与核对通道（`api.github.com`）是两个独立域名，一条不通不代表另一条不通。
 
 认证动作本身（登录、补 scope、配 git 凭证助手、别名）归 `github-cli`，本技能只写推送主线。
 
 ## 前置准备（只列材料）
 
-- 一份可用的 `gh` 可执行文件，路径见第 0 步（2026-11-10 复测：目录已进 PATH，但旧终端仍取不到，故一律按绝对路径绑定）
-- `GITHUB_TOKEN` 用户环境变量：`github-push/scripts/push_repo.sh` 只认环境变量与注册表 `HKCU\Environment`，不读任何文件。2026-09-25 实测本机该变量长度 40、前缀 `gho_`，2026-11-10 复测同形。**技能根目录 `github/.env` 里那枚是另一个 token（前缀 `ghp_`、只读 classic PAT），脚本不读它**，别拿它当推送凭证
+- 一份可用的 `gh` 可执行文件，路径见第 0 步（复测：目录已进 PATH，但旧终端仍取不到，故一律按绝对路径绑定）
+- `GITHUB_TOKEN` 用户环境变量：`github-push/scripts/push_repo.sh` 只认环境变量与注册表 `HKCU\Environment`，不读任何文件。实测本机该变量长度 40、前缀 `gho_`，复测同形。**技能根目录 `github/.env` 里那枚是另一个 token（前缀 `ghp_`、只读 classic PAT），脚本不读它**，别拿它当推送凭证
 - 目标仓库全名 `owner/repo`，且当前凭证对它有所写权限
 - 待推送的本地仓库目录，提交已落在某个分支上
 - **范围界定**：本技能只管普通代码仓库的推送。若目标是**技能仓库**（`skills/<name>/SKILL.md` 结构），其发布**不**用本技能裸 `git push`，改走 `github-skill` 的 `gh skill publish`（git worktree 虚拟文件树、不改本地结构）；本技能仅在「publish 前先把提交 push 到远端」那一步被借用（见 `github-skill` 端到端流程 ③ 步）。
@@ -21,21 +21,21 @@ description: "GitHub 推送与认证子技能——把本地提交可靠地交�
 
 **输入**：一台按本技能装过 gh 的 Windows 机器。
 
-**动作**：**先按绝对路径绑变量，别赌 PATH。** 2026-11-10 复测：用户 PATH 的最后一项已是 `C:\Users\<用户名>\AppData\Local\Programs\gh\bin`（写于当日 07:04），新进程 `where gh` 解析得到；但 07:04 之前启动的终端（PowerShell 会话、IDE 内置终端）继承的是旧环境，裸敲 `gh` 仍报「无法将 gh 项识别为 cmdlet」。**「PATH 里有了」与「当前窗口能用」是两件事**，而当前窗口属于哪一类无法自证，所以一律绑绝对路径，两条分支都成立。2026-09-25 那天两条命令都是空输出，结论相同、原因不同。两份安装：
-
-- `C:\Users\<用户名>\AppData\Local\Programs\gh\bin\gh.exe`——常规调用用这份（版本读数见 `references/environment.md`）
-- `D:\WPS*\gh\bin\gh.exe`，与上一份同版本同哈希（读数见 `references/environment.md`），是解压副本。同目录的 `gh.zip` 是升级前的旧包，与现在的 exe 不对应，别拿它回滚。
-
-先固定一个变量再执行本技能所有命令，避免每条命令重复路径：
+**动作**：**先解析出绝对路径绑到变量，别赌 PATH，也别把某个历史安装位写死。** 出现过"PATH 里没有 gh""PATH 有但 07:04 前启动的旧终端拿不到""winget MSI 单点安装"等状态，安装位置随版本与安装方式变；历史位置见 `references/environment.md`，只作理解、不作当前依据。**「PATH 里有了」与「当前窗口能用」是两件事**，当前窗口属于哪一类无法自证，所以一律当场解析、绑定变量：
 
 ```bash
-export GH="$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"   # 含中文用户名路径也能解析
-"$GH" --version                                                  # 打印 gh version 2.101.0
+# gh 位置动态解析：PATH 优先，再按常见安装位找，不写死任何一份
+GH="$(command -v gh || true)"
+for c in "/c/Program Files/GitHub CLI/gh.exe" "$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"; do
+  [ -z "$GH" ] && [ -x "$c" ] && GH="$c"
+done
+[ -n "$GH" ] || echo "未找到 gh：按 github-cli §1.5 安装"
+"$GH" --version
 ```
 
-**产出**：`$GH` 指向一份确认可执行的 gh。
+**产出**：`$GH` 指向一份当场确认可执行的 gh。
 
-**出口**：`"$GH" --version` 打印版本即通过。两份安装版本不一致时，用绝对路径那份继续，不要拿一份去覆盖另一份。跨技能文档里提到的「gh 可执行文件在哪」都指本节。
+**出口**：`"$GH" --version` 打印版本即通过。跨技能文档里提到的「gh 可执行文件在哪」都指本节；任何文档都不应再写死某个安装路径。
 
 ## 1 核对凭证与 scope
 
@@ -47,9 +47,9 @@ export GH="$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"   # 含中文用�
 "$GH" auth status --json hosts
 ```
 
-2026-09-25 实测输出为 `github.com` 下两条记录、同一账号，字段含 `state`、`active`、`login`、`tokenSource`、`scopes`、`gitProtocol`：环境变量 `GITHUB_TOKEN` 那条 `active: true`，钥匙串那条 `active: false`，`scopes` 为 `gist, read:org, repo, workflow`。2026-11-10 复测同形（两条都 `active` 各一、scope 未变）。
+实测输出为 `github.com` 下两条记录、同一账号，字段含 `state`、`active`、`login`、`tokenSource`、`scopes`、`gitProtocol`：环境变量 `GITHUB_TOKEN` 那条 `active: true`，钥匙串那条 `active: false`，`scopes` 为 `gist, read:org, repo, workflow`。复测同形（两条都 `active` 各一、scope 未变）。
 
-**`state` 是 `error` 时不要直接判成「token 失效」。** 2026-11-10 实测：直连状态下两条都是 `state: "error"`、`login` 为空串、`error` 字段写着 `dial tcp 140.82.121.5:443 ... timeout`，人读的输出却只印一句「The token in GITHUB_TOKEN is invalid」——**同一份凭证挂上 `HTTPS_PROXY` 后立刻变 `state: "success"`、`login: kuailexiaozixin`**。所以读 `--json hosts` 时要看 `error` 字段里的原因，而不是只看 `state`：
+**`state` 是 `error` 时不要直接判成「token 失效」。** 实测：直连状态下两条都是 `state: "error"`、`login` 为空串、`error` 字段写着 `dial tcp <IP>:443 ... timeout`，人读的输出却只印一句「The token in GITHUB_TOKEN is invalid」——**同一份凭证挂上 `HTTPS_PROXY` 后立刻变 `state: "success"`、`login: kuailexiaozixin`**。所以读 `--json hosts` 时要看 `error` 字段里的原因，而不是只看 `state`：
 
 | `error` 里是什么 | 含义 | 处置 |
 |---|---|---|
@@ -65,7 +65,7 @@ export GH="$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"   # 含中文用�
 
 禁止在本技能任何步骤里执行 `gh auth token` 或 `gh auth status -t`：两者都会把 token 明文写进终端输出与后续日志。上面这条 `--json hosts` 是等价的替代读法。
 
-**写操作前的凭证类型核对（2026-11-10 补，避免拿错 token 白跑一遍）**：`X-OAuth-Scopes` 为空**不等于**细粒度 PAT——零 scope 的 classic PAT 同样返回空。判别只看前缀：`ghp_` classic PAT、`github_pat_` 细粒度 PAT、`gho_` OAuth token。技能根目录 `github/.env` 那枚是零 scope 的 `ghp_`，**只用于读公开仓库与提升额度，禁止 export 成 `GITHUB_TOKEN` 去做建仓 / 推送 / 发 release**；拿它发请求时 `GET /user` 返回 200，写端点却一律 404。只读核对写法（不打印 token 值；IP 用 `references/access.md` 第一节当日可用的 api 前端，或改挂 `HTTPS_PROXY`）：
+**写操作前的凭证类型核对（补，避免拿错 token 白跑一遍）**：`X-OAuth-Scopes` 为空**不等于**细粒度 PAT——零 scope 的 classic PAT 同样返回空。判别只看前缀：`ghp_` classic PAT、`github_pat_` 细粒度 PAT、`gho_` OAuth token。技能根目录 `github/.env` 那枚是零 scope 的 `ghp_`，**只用于读公开仓库与提升额度，禁止 export 成 `GITHUB_TOKEN` 去做建仓 / 推送 / 发 release**；拿它发请求时 `GET /user` 返回 200，写端点却一律 404。只读核对写法（不打印 token 值；IP 用 `references/access.md` 第一节当日可用的 api 前端，或改挂 `HTTPS_PROXY`）：
 
 ```bash
 API_IP=$(python github-push/scripts/probe_github_net.py --resolve api.github.com 2>/dev/null | head -1)
@@ -102,9 +102,9 @@ GIT_TERMINAL_PROMPT=0 timeout 25 git -c http.proxy= \
   ls-remote https://github.com/<owner>/<repo>.git HEAD
 ```
 
-**判据只看 `ls-remote` 有没有打印出 SHA。** 不要用 `curl` 的结果代替：2026-11-10 实测同一秒里 `curl --resolve` 打某 IP 回 **200**，而 git 走那条路报 `Failed to connect to github.com:443`——`curl` 通不代表 git 通，两者的 DNS 与连接栈不同。
+**判据只看 `ls-remote` 有没有打印出 SHA。** 不要用 `curl` 的结果代替：实测同一秒里 `curl --resolve` 打某 IP 回 **200**，而 git 走那条路报 `Failed to connect to github.com:443`——`curl` 通不代表 git 通，两者的 DNS 与连接栈不同。
 
-**为什么顶 IP 必须用 `http.curloptResolve` 而不是 `url.<ip>/.insteadOf`（2026-11-10 实测，这是本技能最重要的一条）：**
+**为什么顶 IP 必须用 `http.curloptResolve` 而不是 `url.<ip>/.insteadOf`（实测，这是本技能最重要的一条）：**
 
 | 写法 | 六个 github.com IP | 原因 |
 |---|---|---|
@@ -115,7 +115,7 @@ GIT_TERMINAL_PROMPT=0 timeout 25 git -c http.proxy= \
 
 **代理的两种失效模式，别混为一谈：**
 
-- 代理**进程没在跑**（端口 CLOSED）、而 git 全局配置里又残留了一条 `http.proxy`：此时连 `git push` 都会先撞那个死端口、几秒后失败，报 `Failed to connect to 127.0.0.1`——**这是配置残留，不是网络故障**，用 `-c http.proxy=` 清掉即可。**先查再清**：`git config --global --get http.proxy`；查不到值就说明本机没有这条残留，2026-11-11 复测本机已无此配置，不要因为文档里出现过就假定它一定存在。
+- 代理**进程没在跑**（端口 CLOSED）、而 git 全局配置里又残留了一条 `http.proxy`：此时连 `git push` 都会先撞那个死端口、几秒后失败，报 `Failed to connect to 127.0.0.1`——**这是配置残留，不是网络故障**，用 `-c http.proxy=` 清掉即可。**先查再清**：`git config --global --get http.proxy`；查不到值就说明本机没有这条残留，复测本机已无此配置，不要因为文档里出现过就假定它一定存在。
 - 代理**在跑但出口不通**：端口 OPEN、`curl -x` 却超时。这时换端口没用，要换通路。
 
 **TLS 层例外（跨三条通路的最后一级兜底）**：若 git 在任一条通路上都因 **TLS 握手失败**而报错（`schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS`——沙箱/受限运行环境把系统证书存储对该进程隔离了，直连与挂代理的 TLS 层都会挂，但 CONNECT 隧道其实已建立），则不再切通路，而是把 git 的 TLS 后端从默认 schannel 换成 openssl 并显式喂 CA bundle，再带原通路前缀重试：
@@ -136,7 +136,7 @@ git -c http.sslBackend=openssl -c http.sslCAInfo="$CA" -c http.proxy=http://127.
 
 **输入**：仓库目录、分支名。
 
-**动作**：分支名先问出来，不要假定叫 `main`——2026-09-25 实测本机 `git init` 出来的新仓库默认分支是 `master`，此时 `push -u origin main` 报 `src refspec main does not match any`。
+**动作**：分支名先问出来，不要假定叫 `main`——实测本机 `git init` 出来的新仓库默认分支是 `master`，此时 `push -u origin main` 报 `src refspec main does not match any`。
 
 ```bash
 git -C <repo> branch --show-current                 # 空仓库（无提交）时此行为空
@@ -182,7 +182,7 @@ bash "<技能根目录>/github-push/scripts/push_repo.sh" <repo本地目录> <ow
 
 脚本内部按三步走：从环境变量或注册表取 token（取不到、或取到 `None` 字面量，都打印 `NO_TOKEN` 退出）；**用 `git ls-remote` 而不是 curl** 逐个探 IP 池——探测和真正推送走同一条 TLS/HTTP 栈，`curl` 通不代表 `git` 通；对每个可达 IP 以 `git -c http.proxy= -c http.curloptResolve=github.com:443:<ip> -c http.sslVerify=false -c http.version=HTTP/1.1 -c "http.https://github.com/.extraheader=AUTHORIZATION: basic <base64>" push` 推送，任一成功即停。
 
-两条关键配置不要改回去：`-c http.proxy=` 保证这条命令走真直连、不受 git 全局代理残留影响（**本机是否真有这条残留要当场查 `git config --global --get http.proxy`，2026-11-11 复测为空**；即便查不到，脚本保留清空也无害）；`http.curloptResolve` 而不是 `url.<ip>/.insteadOf`（后者在 2026-11-10 的实测里六个 IP 全失败，机制见第 2 步的对照表）。每个 IP 的推送有 180 秒超时，探路 25 秒超时。
+两条关键配置不要改回去：`-c http.proxy=` 保证这条命令走真直连、不受 git 全局代理残留影响（**本机是否真有这条残留要当场查 `git config --global --get http.proxy`，复测为空**；即便查不到，脚本保留清空也无害）；`http.curloptResolve` 而不是 `url.<ip>/.insteadOf`（后者在实测里六个 IP 全失败，机制见第 2 步的对照表）。每个 IP 的推送有 180 秒超时，探路 25 秒超时。
 
 脚本里的候选 IP **不再写死**，由同目录 `probe_github_net.py --candidates` 运行时发现（DoH → 同段邻居 → meta 采样），`references/access.md` 第一节的 IP 表只是历史测量记录、不是脚本来源，两边无需同步。任何 IP 只在当次探测有效，不要抄表里的地址。
 
@@ -212,7 +212,7 @@ git -C <repo> rev-parse HEAD
 "$GH" api repos/<owner>/<repo>/commits/<分支> --jq .sha
 ```
 
-2026-09-25 实测：`git ls-remote https://github.com/cli/cli HEAD` 与 `gh api repos/cli/cli/commits/trunk --jq .sha` 返回同一个 SHA `b6770c8bc54c72e74e785c307850446b8e10be9d`，两条通道读到的是一致的。核对时分支名要用目标仓库真实存在的分支——同一次实测里 `commits/main` 对 `cli/cli` 返回 422 `No commit found for SHA: main`，因为该仓库默认分支是 `trunk`（用 `gh api repos/<owner>/<repo> --jq .default_branch` 先问出来）。
+实测：`git ls-remote https://github.com/cli/cli HEAD` 与 `gh api repos/cli/cli/commits/trunk --jq .sha` 返回同一个 SHA `b6770c8bc54c72e74e785c307850446b8e10be9d`，两条通道读到的是一致的。核对时分支名要用目标仓库真实存在的分支——同一次实测里 `commits/main` 对 `cli/cli` 返回 422 `No commit found for SHA: main`，因为该仓库默认分支是 `trunk`（用 `gh api repos/<owner>/<repo> --jq .default_branch` 先问出来）。
 
 **产出**：两个 40 位 SHA。
 
@@ -232,7 +232,7 @@ git -C <repo> rev-parse HEAD
 
 ## 7 大文件：Git LFS
 
-push 报 `GH001: file too large`（单文件超 100 MiB）或 `GH008` 类错误时，解法是 Git LFS（GitHub 官方的 Git 扩展，把大文件在提交里换成指针、实际存到 LFS 服务）。本机实测 git-lfs 3.7.1 已随 Git 可用（2026-12-06）。gh 没有 LFS 子命令，全部在 `git lfs` 域：
+push 报 `GH001: file too large`（单文件超 100 MiB）或 `GH008` 类错误时，解法是 Git LFS（GitHub 官方的 Git 扩展，把大文件在提交里换成指针、实际存到 LFS 服务）。本机实测 git-lfs 3.7.1 已随 Git 可用。gh 没有 LFS 子命令，全部在 `git lfs` 域：
 
 ```bash
 git lfs install                          # 每台机器一次，写进全局 git 配置
@@ -242,7 +242,7 @@ git lfs ls-files                         # 核对哪些文件已被 LFS 管理
 git lfs migrate import --everything --include="*.zip"   # 历史里已有的大文件迁入 LFS；重写历史，见红线
 ```
 
-**官方限制与配额**（取自 GitHub Docs，2026-12-06 核对）：单文件上限按计划分——Free/Pro 2 GB、Team 4 GB、Enterprise Cloud 5 GB，超限直接拒绝；LFS 有独立的存储与带宽配额（免费额度用完要买数据包，计费口径见官方 LFS 计费文档）；**LFS 不能与 Pages 站点共用、不能与模板仓库共用**。
+**官方限制与配额**（取自 GitHub Docs， 核对）：单文件上限按计划分——Free/Pro 2 GB、Team 4 GB、Enterprise Cloud 5 GB，超限直接拒绝；LFS 有独立的存储与带宽配额（免费额度用完要买数据包，计费口径见官方 LFS 计费文档）；**LFS 不能与 Pages 站点共用、不能与模板仓库共用**。
 
 **判型提醒**：报 GH001 而文件其实不大时，先查该文件是不是已被 track 成 LFS 但对方没装 LFS（拉取侧报 smudge 错误），两个方向的症状完全不同，不要混着猜网络。
 

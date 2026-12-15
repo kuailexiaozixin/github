@@ -87,8 +87,8 @@ jobs:
 ## 5 gh 侧核对与排障衔接
 
 ```bash
-gh repo view <owner>/<repo> --json homepageUrl     # 绑了自定义域名则回显，未绑为空（2026-12-06 实测）
-gh api repos/<owner>/<repo>/pages                  # Pages 站点信息；未开启 Pages 时回 404（2026-12-06 实测），不是网络故障
+gh repo view <owner>/<repo> --json homepageUrl     # 绑了自定义域名则回显，未绑为空（实测）
+gh api repos/<owner>/<repo>/pages                  # Pages 站点信息；未开启 Pages 时回 404（实测），不是网络故障
 ```
 
 排障分界：**站点没更新/构建失败**，先看 Actions 页最近一次 pages 相关 workflow 运行（分支发布模式下也是一条 workflow，重新跑即可重试）；**DNS 检查不通过**回第 4 步核对记录与顺序；gh 命令本身报错走 github-failsafe。构建逻辑要改回 github-actions。

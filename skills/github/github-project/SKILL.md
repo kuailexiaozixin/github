@@ -89,7 +89,7 @@ gh project item-edit --id <item-ID> --field-id <字段ID> --project-id <项目ID
 |---|---|
 | TEXT | `--text` |
 | NUMBER | `--number`（float 类型） |
-| DATE | `--date 2026-10-15`（help 标注格式 YYYY-MM-DD） |
+| DATE | `--date `（help 标注格式 YYYY-MM-DD） |
 | SINGLE_SELECT | `--single-select-option-id`（选项 ID 来自第 3 步的 `field-list --format json`） |
 | ITERATION 列 | `--iteration-id` |
 | 草稿项改标题/正文 | `--title` / `--body` |

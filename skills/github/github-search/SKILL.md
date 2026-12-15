@@ -21,8 +21,8 @@ description: "GitHub 开源项目搜索与筛选子技能——按需求把 GitH
 
 **动作**：额度决定能不能搜代码、能搜多少次，先量再搜。三条凭证来源按下面顺序取，**先命中先用**：
 
-1. 环境变量 `GITHUB_TOKEN`（2026-09-25 实测本机有值，`gh auth status --json hosts` 显示 scopes 为 `gist, read:org, repo, workflow`）
-2. 本技能根目录的 `github/.env` 里那一行 `GITHUB_TOKEN`（注意位置在 `github/` 目录、与母 `SKILL.md` 同级，不在 `github-search/` 下）。这份是 classic PAT，前缀 `ghp_`、长度 40、**scope 为空**（2026-11-10 用 `X-OAuth-Scopes` 头核对），实测读公开仓库够用——**但也只够读**：拿它建仓、推送、发 release 一律回 404 `Not Found`。本条的顺序只适用于**检索**这一条主线；任何写操作回 `github-push` 第 1 步取含 `repo` 的凭证，不要沿用这里的"先命中先用"。
+1. 环境变量 `GITHUB_TOKEN`（实测本机有值，`gh auth status --json hosts` 显示 scopes 为 `gist, read:org, repo, workflow`）
+2. 本技能根目录的 `github/.env` 里那一行 `GITHUB_TOKEN`（注意位置在 `github/` 目录、与母 `SKILL.md` 同级，不在 `github-search/` 下）。这份是 classic PAT，前缀 `ghp_`、长度 40、**scope 为空**（用 `X-OAuth-Scopes` 头核对），实测读公开仓库够用——**但也只够读**：拿它建仓、推送、发 release 一律回 404 `Not Found`。本条的顺序只适用于**检索**这一条主线；任何写操作回 `github-push` 第 1 步取含 `repo` 的凭证，不要沿用这里的"先命中先用"。
 3. 都没有：匿名模式
 
 取到之后用一条请求核对真实额度，不要凭记忆：
@@ -31,7 +31,7 @@ description: "GitHub 开源项目搜索与筛选子技能——按需求把 GitH
 "$GH" api rate_limit --jq '{search:.resources.search,core:.resources.core}'
 ```
 
-2026-09-25 实测三档数字：匿名 `search` 10 次/分钟、`core` 60 次/小时；带任一 token `search` 30 次/分钟、`core` 5000 次/小时；匿名的 `code_search` 走 60 次/小时档，因此代码检索必须带 token。
+实测三档数字：匿名 `search` 10 次/分钟、`core` 60 次/小时；带任一 token `search` 30 次/分钟、`core` 5000 次/小时；匿名的 `code_search` 走 60 次/小时档，因此代码检索必须带 token。
 
 **产出**：一个已确认额度档位的会话，以及 `$GH`（路径见 `github-push` 第 0 步，本机 `gh` 不在 PATH）。
 
@@ -181,8 +181,8 @@ token 值不打印、不回显，只报 scopes 与剩余次数。
 
 - `gh api` 连不上：多半是本机 `gh` 走了 `api.github.com` 的系统 DNS，按 `references/access.md` 的按 host IP 表探测可用 IP，再用 curl 顶 IP 发同一条请求。
 - 返回 403 且 `remaining` 为 0：撞额度，等 `reset` 时间或换凭证，不要重试。
-- 需要 `gh search` 没有的对象（用户、话题、组织仓库列表）：走 Search API 端点，实测 `"$GH" api "search/users?q=monalisa"` 与 `"$GH" api "search/topics?q=mcp"` 均可用（2026-09-25）。
-- 需要一次拿回全部命中并自己排序：同一条 query 改走 `https://api.github.com/search/repositories?q=...&sort=stars&order=desc&per_page=50`，`q` 里的限定词与 `gh` 参数等价（`in:name,description`、`stars:>=500`、`language:python`、`archived:false`、`fork:false`、`pushed:>2026-01-01`、`topic:xxx`、`license:mit`）。
+- 需要 `gh search` 没有的对象（用户、话题、组织仓库列表）：走 Search API 端点，实测 `"$GH" api "search/users?q=monalisa"` 与 `"$GH" api "search/topics?q=mcp"` 均可用。
+- 需要一次拿回全部命中并自己排序：同一条 query 改走 `https://api.github.com/search/repositories?q=...&sort=stars&order=desc&per_page=50`，`q` 里的限定词与 `gh` 参数等价（`in:name,description`、`stars:>=500`、`language:python`、`archived:false`、`fork:false`、`pushed:>`、`topic:xxx`、`license:mit`）。
 
 ## 相关
 

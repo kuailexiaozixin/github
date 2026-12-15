@@ -20,37 +20,28 @@ description: "GitHub CLI 自身运维子技能——装在哪、登录谁、权�
 **输入**：一个能跑 `gh` 的终端。
 
 ```bash
-where gh 2>nul || which gh         # 本机实测：两条都无输出，即 gh 不在 PATH
-ls "$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"   # 直接按已知安装位找
-gh --version                       # 若上一步无输出而这条却成功，说明 PATH 里有第三份，以它为准
-```
-
-**动作**：本机有两份 gh 安装（`C:\Users\<用户名>\AppData\Local\Programs\gh\bin\gh.exe` 与 `D:\WPS*\gh\bin\gh.exe`，版本/字节/哈希读数见 `references/environment.md`；两份是**彼此独立的拷贝**（实测文件记录与所在卷都不同，不是链接），换版本要两份一起换，只换一份就会出现两个版本并存），2026-09-25 实测**两个目录都不在 PATH 里**（`where gh` 无输出）；**2026-11-10 复测用户 PATH 的最后一项已含 gh 的 bin 目录（写于当日 07:04）**，新进程 `where gh` 能解析到，但 07:04 之前启动的终端继承旧环境、裸敲 `gh` 仍报「无法识别」。两天的结论都是「不要赌 PATH」，只是原因不同。跨技能统一用变量指向一份：
-
-```bash
-export GH="$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"    # 之后本文件里的 gh 都指它
+# gh 位置动态解析：PATH 优先，再按常见安装位找，不写死任何一份
+GH="$(command -v gh || true)"
+for c in "/c/Program Files/GitHub CLI/gh.exe" "$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe"; do
+  [ -z "$GH" ] && [ -x "$c" ] && GH="$c"
+done
+[ -n "$GH" ] || echo "未找到 gh：按 github-cli §1.5 安装"
 "$GH" --version && "$GH" auth status
 ```
 
-两处版本不一致时，先用带绝对路径的那份继续，别互相"更新"对方。
+**动作**：**不把 gh 的安装位置写进文档，也不赌 PATH。** 出现过"PATH 里没有 gh""PATH 有但旧终端拿不到""winget MSI 单点安装/早期独立拷贝"等多种状态，且同一份安装的位置会随版本和安装方式变——历史位置与读数见 `references/environment.md`，只作理解，不作当前依据。所以每次都按上面的代码块**当场解析**：PATH 优先（新进程通常能解析到），拿不到再按常见安装位逐项找，命中哪份用哪份。跨技能统一用 `$GH` 变量指向这一份。
 
-换版本时两份拷贝要一起换，换完用哈希确认一致（版本/字节/SHA 读数见 `references/environment.md`）：
-
-```bash
-python -c "import hashlib,glob,os;f=[os.path.expanduser(r'~\AppData\Local\Programs\gh\bin\gh.exe')]+glob.glob(r'D:\WPS*\gh\bin\gh.exe');[print(hashlib.sha256(open(x,'rb').read()).hexdigest()[:16],x) for x in f]"
-```
-
-只换一份就会出现两个版本并存，而文档里的参数与 `--json` 字段是按某一份的 `--help` 写的，分叉之后校验会给出假绿。
+若机器上真的存在多份 gh 且版本不一致，先用解析到的这份继续，别互相"更新"对方；文档里的参数与 `--json` 字段是按某一份的 `--help` 写的，混用不同版本可能给出假绿，升级后须重跑 help 对照（见文末）。
 
 **产出**：确定要用的 gh 绝对路径 + 版本号。
 
 **出口**：`gh --version` 与绝对路径跑出的版本一致。若 `gh` 根本不识别，先用绝对路径跑通，再把该目录加进 PATH——不要靠重装解决 PATH 问题。
 
-## 1.5 安装 gh（从零装；2026-12-07 winget 实测）
+## 1.5 安装 gh（从零装； winget 实测）
 
 > 适用：§1 的"定位已装的那份"不成立——本机根本没装、`where gh` 与已知路径都无输出时，先按本节装，再回 §1 绑定。**安装通道只用可信来源**：官方 `winget`（微软分发 + hash 自验）或 GitHub 官方 release 页面（`github.com/cli/cli/releases`）的 **MSI**。**禁止**用第三方镜像/代理（如各类 ghproxy）下载 gh 二进制再安装——那是供应链风险，代理不可信时镜像返回什么就装了什么；确要使用任何非官方通道下到的二进制，必须先比对 GitHub 官方为该资产记录的 SHA-256 摘要（`gh_<版本>_checksums.txt` 或 release API 的 `digest` 字段），不一致直接丢弃、绝不运行。**安装必须由用户在本机终端完成**；智能体不得代为下载、安装与系统级改动，也不得代用户执行 `gh auth login` 的交互登录（浏览器/设备码流程只能用户本人走）。
 
-**首选：winget（2026-12-07 实测，自动纳入 PATH）**
+**首选：winget（实测，自动纳入 PATH）**
 ```powershell
 winget install --id GitHub.cli
 winget list --id GitHub.cli   # 确认 Source=winget、版本为当前 release
@@ -64,6 +55,18 @@ winget list --id GitHub.cli   # 确认 Source=winget、版本为当前 release
 从官方 release 下载 `gh_<版本>_windows_amd64.zip` 并用**同版本** `checksums.txt` 校验 SHA-256 后，解压把 `bin/gh.exe` 放到目标目录（此法没有系统安装记录，升级/卸载要手动换 exe；已装 MSI/winget 版的机器不要混用此法装第二份，避免两份 gh 并存分叉）。国内直连 github.com 不稳时优先走 winget / MSI，不要退回第三方代理下载。
 
 **出口**：新终端 `gh --version` 报出版本、`where gh` 能定位到 `gh.exe`，再回 §1 用绝对路径绑定并跑 `auth status` 确认；本节只装不登录，登录进 §2（device-code 浏览器流程只能用户在自己终端完成，智能体不代输账号密码）。
+
+## 1.6 gh 子命令 / gh api / curl 的三级选择
+
+`gh` CLI 是 GitHub 官方命令行客户端：绝大多数 `gh <资源> <动作>` 子命令内部就是调用 REST/GraphQL API 再格式化输出；`gh api` 是它的直接透传模式，可发任意 REST 端点。两者都打 `api.github.com`，同源不同封装。选择按梯度走，命中即停：
+
+| 级别 | 用什么 | 适用 | 代价/边界 |
+|---|---|---|---|
+| ① gh 子命令 | `gh pr view <n> --json ...` | 有对应子命令就用它：分页、确认、heredoc、字段白名单校验、错误处理都已封装，出口判据清晰 | 只覆盖常用路径；要的字段可能不在白名单里 |
+| ② `gh api` | `gh api repos/<o>/<r>/... --jq .字段` | 子命令没有该字段/端点（如 `locked` 不在 `gh issue view` JSON 里）、要原始分页/批量、或要未封装的 REST 字段 | 裸请求：字段类型自己保证，错类型报 422（见 `github-failsafe` §5）；带 token 自动走 gh 已登录凭证 |
+| ③ curl 顶 IP | `curl --resolve api.github.com:443:<IP> ...` | gh 自身连不上 `api.github.com`（区分"未登录"与"网络不通"）且只要那份 JSON 时 | 要自己带 `Authorization`、自己解析 JSON、自己验状态码；顶 IP 只影响 curl，不救 gh 子命令 |
+
+**出口**：①用 `gh <cmd> --json` 的字段断言；②用 `--jq` 能解出目标字段且状态 2xx；③响应体能解出目标字段——只看 HTTP 200/301 不够，顶错前端（web 前端对 api 回 301）看似有响应实则拿不到 JSON。gh 不通时先挂代理让 gh 自己走通（子命令没有 REST 等价物时这是唯一路），只有"只要 JSON"时才降级到③。
 
 ## 2 登录
 
@@ -83,7 +86,7 @@ gh auth login -h <实例域名> -p ssh --scopes repo,workflow,project
 
 **出口**：进第 3 步用 `auth status` 验。`--insecure-storage` 只在系统凭证库不可用时用，用了就要接受本机任何进程都能读到明文这一后果。
 
-### 2.1 登录子节：device-code 浏览器流程（2026-12-07 实测）
+### 2.1 登录子节：device-code 浏览器流程（实测）
 
 > §2 是登录的完整主线；本子节只补 device-code 的实测细节：用户在自己终端跑 `gh auth login`（终端没装 gh 先按 §1.5 装），交互次序为 ① 主机 `GitHub.com` ② 认证方式 `Login with a web browser` ③ git 协议 `HTTPS` ④ `Authenticate Git with your GitHub credentials? Yes`（给 git 配凭证助手）。gh 随即把一次性代码复制到剪贴板并提示到 `github.com/login/device` 输入确认，浏览器里登录本人账号并确认授权，终端显示 `✓ Authentication complete.`、`✓ Configured git protocol`、`✓ Logged in as <用户名>`。完成后用 `gh auth status`（**不带 `-t`**，不显示 token 明文）核对活跃账号与 scopes；预期 scopes 含 `repo` 与 `workflow`（新版 `gh auth login` 默认申请 `repo`、`read:org`、`gist`、`workflow`，实测无 `project`，看板缺口按 §4 补）。此流程只能用户本人完成：智能体禁止代为阅读、输入或转交 device-code 之外的账号密码口令；验证走 `auth status` 的账号名与 scopes，不取 token 明文。
 
@@ -162,7 +165,7 @@ git config --global --get-regexp credential    # 核对写入结果
 
 ## 6.5 无 gh：用 git 原生把仓库连上 GitHub（认证与克隆）
 
-> 适用：本机没有 `gh`、或不想依赖它时，直接用 git 把仓库连上 GitHub。HTTPS 与 SSH 二选一即可，连通自检通用。**（2026-12-07 实测：`D:\Git` 自带 Credential Manager 3.1.0 与 ssh 均可用，下列命令均验证通过；`~` 即 MSYS 家目录 `/c/Users/<你>`。）**
+> 适用：本机没有 `gh`、或不想依赖它时，直接用 git 把仓库连上 GitHub。HTTPS 与 SSH 二选一即可，连通自检通用。**（实测：`D:\Git` 自带 Credential Manager 3.1.0 与 ssh 均可用，下列命令均验证通过；`~` 即 MSYS 家目录 `/c/Users/<你>`。）**
 
 **提交身份（先做，否则提交无作者）**
 ```
@@ -292,7 +295,7 @@ gh extension remove <name>                          # 卸载（别名 gh ext uni
 
 | 扩展 | 用途 |
 |---|---|
-| `github/gh-stack` | 堆叠 PR 全生命周期（安装、防呆参数与红线见 github-ops 第 3 步；2026-12-06 实测装 v0.3.0） |
+| `github/gh-stack` | 堆叠 PR 全生命周期（安装、防呆参数与红线见 github-ops 第 3 步；实测装 v0.3.0） |
 | `dash` | PR 与 issue 仪表板，跨仓库汇总待办 |
 | `get-asset` | 从 release 拿指定二进制资产，免网页下载 |
 | `download` / `cp` | 免克隆下载仓库里的单个文件或目录 |
@@ -330,7 +333,7 @@ gh 自带的简写不属于用户别名，`gh alias list` 查不到，权威来�
 
 预览通道单独说明：`gh preview` 在 2.101.0 下仍然只有 `prompter` 一条子命令，`gh preview prompter` 依次跑全部交互提示器的测试程序，`gh preview prompter <类型>` 只跑一种，类型取 `select`、`multi-select`、`multi-select-with-search`、`input`、`password`、`confirm`、`auth-token`、`confirm-deletion`、`input-hostname`、`markdown-editor`。改交互相关的东西（例如 `--web`、编辑器、删除确认）之前先跑一次对应类型，确认终端能正常渲染，比在真实命令上试错便宜。该命令组是 preview 状态，参数与存在性都可能随版本变。
 
-**出口**：`gh help reference` 与本机各子命令 help 同源，版本随 gh 走。gh 升级后要把受影响的子技能文档段落重跑一次 help 对照，不要假设升级后的参数集与文档一致。本机升级途径改为 winget：`winget upgrade --id GitHub.cli`（官方包，含 hash 自验；`gh` 自身仍无 `upgrade` 子命令），升级后对受影响的 §1–§11 与 `github-skill` 段落重跑 `--help` 并确认子命令/字段未变；2026-12-07 起本机单份 winget 安装（`C:\Program Files\GitHub CLI\gh.exe`）为现役，`AppData\Local\Programs\gh` 与 `D:\WPS*\gh` 的两份旧拷贝（2.101.0）已不在磁盘，只换现役这一份、勿再维护旧两份。安装/升级完整步骤见 §1.5。
+**出口**：`gh help reference` 与本机各子命令 help 同源，版本随 gh 走。gh 升级后要把受影响的子技能文档段落重跑一次 help 对照，不要假设升级后的参数集与文档一致。本机升级途径改为 winget：`winget upgrade --id GitHub.cli`（官方包，含 hash 自验；`gh` 自身仍无 `upgrade` 子命令），升级后对受影响的 §1–§11 与 `github-skill` 段落重跑 `--help` 并确认子命令/字段未变；winget 安装的 gh 为现役，按本节开头的代码块当场解析其路径，不要假定某个历史位置仍在。安装/升级完整步骤见 §1.5。
 
 ## 红线
 

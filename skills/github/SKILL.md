@@ -38,16 +38,18 @@ description: "GitHub 全场景技能（统一入口，含 12 个子技能）。�
 
 ## 3 开工前自检
 
-**不要假定"上次能连这次也能"。** 每次任务先跑一键自检，按其 verdict 选通路；脚本与降级链见 `github-push/scripts/probe_github_oneclick.py` 及 `github-push/SKILL.md` 第 2 步。写操作前核对凭证 scope（`github-push` 第 1 步）。当前通路、端口、版本、凭证读数均为易变快照，集中在 `references/environment.md`，仅作历史理解，不作当前状态。
+**不要假定"上次能连这次也能"。** 每次任务先跑一键自检（`probe_github_oneclick.py`，三路并行；verdict=topip 时输出里已带 `probe_github_net.py` 的候选 IP，不必再跑第二次），按其 verdict 选通路；脚本与降级链见 `github-push/scripts/probe_github_oneclick.py` 及 `github-push/SKILL.md` 第 2 步。同一进程内读阶段复用 5 分钟缓存，**写操作（push/publish）前必须 `--no-cache` 重探**。写操作前核对凭证 scope（`github-push` 第 1 步）。当前通路、端口、版本、凭证读数均为易变快照，集中在 `references/environment.md`，仅作历史理解，不作当前状态。
 
 ## 红线
 
 - 破坏性动作（force push、删远端分支/仓库/release、`gh repo sync --force`）执行前向用户确认，说明会丢什么。
 - 不用 `--no-verify` 绕钩子；不在智能体会话执行 `gh auth token` 或 `gh auth status -t`。
 - 凭证值不打印、不写仓库或工作区、不在子任务间传阅。
+- 取内容前先判是否需要落盘：只读/只查结构走免克隆读（github-access 第 4 步），不下载整仓；只需部分目录走稀疏+精准（第 3 步），不默认全量。真正要本地跑/改/提交、或要跑完整测试套件时才落盘，按用途选最小范围。全量克隆在国内链路慢且易中断，落盘内容还要承担清理成本。
 
 ## 参考文件职责
 
 - `references/environment.md`：环境与凭证的历史实测读数，兼「正文易变读数登记」（gh 版本/安装/哈希/端口/日期戳集中收纳，正文不内联；整体更新只改这里，非当前状态）。
 - `references/access.md`：网络数据（按 host 的 IP 表、镜像/代理状态、重测脚本）。
+- `references/network-repair.md`：浏览器打不开 GitHub 时的系统配置层诊断与修复全流程（WinINET/DNS/hosts/WinHTTP，含 repair_github_net.py 与回滚流程），从 github-access §7 下沉。
 - `references/ops.md`、`references/push.md`、`references/search.md`：运维、推送、搜索主线的论证来源，只答"阈值与取舍为什么这样定"；命令在对应子技能正文。

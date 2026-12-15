@@ -7,7 +7,7 @@ description: "GitHub Agent 技能管理子技能——用 gh skill 从 GitHub �
 
 用 `gh skill` 从 GitHub 仓库**安装、管理、发布 agent 技能**（SKILL.md 技能）。官方定位：*"Install and manage agent skills from GitHub repositories"*。
 
-> **重要**：`gh skill` 处于 **preview** 阶段，行为可能变化；且**仅在较新版本 gh CLI 提供**。旧版本（如 2.78.0）执行 `gh skill` 会返回 `unknown command`——此时换 gh 版本：本机 2026-11-20 实测 2.101.0，六个子命令（install/list/preview/publish/search/update）齐备可用；装/换 gh 走 `github-cli` §1.5 安装节（winget `GitHub.cli` 优先）与 §2.1 device-code 登录子节；root `SKILL.md` §3 仅作版本/PATH 读数对照。
+> **重要**：`gh skill` 处于 **preview** 阶段，行为可能变化；且**仅在较新版本 gh CLI 提供**。旧版本（如 2.78.0）执行 `gh skill` 会返回 `unknown command`——此时换 gh 版本：本机 实测 2.101.0，六个子命令（install/list/preview/publish/search/update）齐备可用；装/换 gh 走 `github-cli` §1.5 安装节（winget `GitHub.cli` 优先）与 §2.1 device-code 登录子节；root `SKILL.md` §3 仅作版本/PATH 读数对照。
 
 ## 技能仓库发布决策（先定方向，避免走错路）
 
@@ -48,7 +48,7 @@ gh skill publish --dry-run
 
 ## 发布实战要点（gh skill publish）
 
-> 以下要点在 2.97.0 上实测得出（2026-08 验证），2026-09-25 升到 2.101.0 后复验仍成立，是发布 agent 技能的关键坑。
+> 以下要点在 2.97.0 上实测得出（2026-08 验证）， 升到 2.101.0 后复验仍成立，是发布 agent 技能的关键坑。
 
 ### 1. 必须用 `skills/<name>/SKILL.md` 结构（root-level 校验不过）
 
@@ -112,7 +112,7 @@ git worktree add --detach <发布目录> origin/main
 # 同步本地最新技能内容，commit，push
 ```
 
-**用 `origin/main` 而不是 `main`**：本地工作分支可能是 `master`（2026-11-11 实测本机技能仓库就没有名为 `main` 的本地分支，写 `main` 会直接报 `invalid reference`）。远端默认分支也要当场确认：`gh api repos/<owner>/<repo> --jq .default_branch`。
+**用 `origin/main` 而不是 `main`**：本地工作分支可能是 `master`（实测本机技能仓库就没有名为 `main` 的本地分支，写 `main` 会直接报 `invalid reference`）。远端默认分支也要当场确认：`gh api repos/<owner>/<repo> --jq .default_branch`。
 
 发布后清理 worktree：`git worktree remove --force <发布目录>`。
 
@@ -131,21 +131,21 @@ git worktree add --detach <发布目录> "origin/$BRANCH"
 # ② 把本地最新技能内容同步到 <发布目录>/skills/<name>/（本地保持 root 结构不动）
 #    按「本地文件 -> 远端 skills/<name>/ 对应路径」复制/更新/删除；
 #    只保留真实内容差异，剔除 CRLF/LF 行尾噪声（对 git diff 为空的文件还原为远端版）
-#    占位目录判定用结构判据（实测 2026-11-20）：目录内唯一文件是 README 且其内容声明不分发 → 整目录取远端、不得用本地覆盖；
+#    占位目录判定用结构判据（实测）：目录内唯一文件是 README 且其内容声明不分发 → 整目录取远端、不得用本地覆盖；
 #      正文里恰好出现“占位”字样的普通文档不是占位（按关键词误判会漏同步该文件）。
 #    BOM / 文件末尾也要还原后再拷贝：编辑器写回丢失会造出伪 diff 或覆盖远端编码（实测：upstream-facts.json 丢 BOM、manifest.json 丢末尾 CRLF）。
-#    【硬坑】SKILL.md 带 UTF-8 BOM 会让 gh skill publish 的 frontmatter 解析失败，报 missing required field: name / description（实测 2026-12-13）；发布前务必确认 SKILL.md 首字节是 `---` 而非 BOM。
+#    【硬坑】SKILL.md 带 UTF-8 BOM 会让 gh skill publish 的 frontmatter 解析失败，报 missing required field: name / description（实测）；发布前务必确认 SKILL.md 首字节是 `---` 而非 BOM。
 #    差异统计按默认管线 `git diff --numstat`；叠加 -c core.autocrlf=false 会让 autocrlf 管控文件显示整文件重写（±全行数）的假全量，别用它判噪声。
-#    【硬坑】发布树根的 .gitignore 若带无锚点规则（如 `pyinstaller/`、`examples/`），会连 skills/<name>/ 下同名目录一起忽略，导致 add 后 skills/ 内容不进暂存、commit 显示 nothing to commit（实测 2026-12-13）；发布树根 .gitignore 应换成极简缓存规则，把排除规则留在 skills/<name>/.gitignore 内。
+#    【硬坑】发布树根的 .gitignore 若带无锚点规则（如 `pyinstaller/`、`examples/`），会连 skills/<name>/ 下同名目录一起忽略，导致 add 后 skills/ 内容不进暂存、commit 显示 nothing to commit（实测）；发布树根 .gitignore 应换成极简缓存规则，把排除规则留在 skills/<name>/.gitignore 内。
 
 # ③ 【不可跳过】在发布树提交，并把提交推到远端默认分支
-#    gh skill publish 只打 tag + 建 release，不会把本地提交推到远端（2026-11-11 实测）。
+#    gh skill publish 只打 tag + 建 release，不会把本地提交推到远端（实测）。
 #    漏掉这步会得到「release 已建、命令返回 0，但 tag 指向旧 commit、远端分支没动、
 #    新文件 Not Found」的假绿。按 github-push 第 2/3 步当场探到的通路加前缀。
-#    通路结论只对当步有效（实测 2026-11-20）：同一仓库读阶段（clone）直连超时、顶 IP 可用，一小时后 push 阶段直连可用、顶 IP 反而死——每个写动作前重新探测，不复用读阶段结论。
+#    通路结论只对当步有效（实测）：同一仓库读阶段（clone）直连超时、顶 IP 可用，一小时后 push 阶段直连可用、顶 IP 反而死——每个写动作前重新探测，不复用读阶段结论。
 git -C <发布目录> add -A
 git -C <发布目录> commit -m "<技能名> vX.Y.Z — <本次改动摘要>"
-git -C <发布目录> push origin "HEAD:refs/heads/$BRANCH"   # detached HEAD 下必须用完整 refname，写 HEAD:$BRANCH 会报 not a full refname（实测 2026-12-13）
+git -C <发布目录> push origin "HEAD:refs/heads/$BRANCH"   # detached HEAD 下必须用完整 refname，写 HEAD:$BRANCH 会报 not a full refname（实测）
 
 # ④ 校验（warning 可接受、error 必改）
 gh skill publish --dry-run <发布目录>
@@ -164,7 +164,7 @@ gh api "repos/<owner>/<repo>/commits/$BRANCH" --jq .commit.tree.sha
 git -C <发布目录> rev-parse HEAD^{tree}
 #    再抽查本次新增的文件在远端确实可见（严格校验返回的是 sha 而非错误 JSON）
 #    取被管道命令的退出码用 ${PIPESTATUS[0]}（bash）或不带管道直跑：cmd | tail 的 $? 是 tail 的——
-#      实测 2026-11-20 push_repo.sh 真值 3（NO_REACHABLE_IP），叠 tail -6 后读成 0，判错通路白跑一轮。
+#      实测：push_repo.sh 真值 3（NO_REACHABLE_IP），叠 tail -6 后读成 0，判错通路白跑一轮。
 
 # ⑦ 清理
 git worktree remove <发布目录>
@@ -177,7 +177,7 @@ git worktree remove <发布目录>
 ### 反模式红线
 
 - **用 `git push` 手动同步技能文件替代 `gh skill publish`** —— 缺 agentskills.io 校验、缺 release、不遵循 `skills/<name>/` 强制规则。技能仓库发布必须走 `gh skill publish`。
-- **只跑 `gh skill publish` 而不先把提交 push 到远端**（2026-11-11 实测踩过）：publish 只打 tag + 建 release，不推代码。跳过 push 会得到 release 已建、返回 0、但 tag 指向旧 commit 且远端默认分支（当次该仓库为 `main`）完全没动的假绿，新文件在远端查不到。**push 与 publish 是两步，不能互相替代，见端到端流程第 ③⑤ 步。**
+- **只跑 `gh skill publish` 而不先把提交 push 到远端**（实测踩过）：publish 只打 tag + 建 release，不推代码。跳过 push 会得到 release 已建、返回 0、但 tag 指向旧 commit 且远端默认分支（当次该仓库为 `main`）完全没动的假绿，新文件在远端查不到。**push 与 publish 是两步，不能互相替代，见端到端流程第 ③⑤ 步。**
 - **直接修改本地技能安装目录结构**（把 root 下的技能文件挪进 `skills/<name>/`）会破坏宿主（灵犀等）加载，必须用 worktree 建独立发布工作树。
 - **把 CRLF/LF 行尾噪声当成内容差异提交** —— 同步后对 `git diff` 为空的文件（仅行尾差异）应还原为远端版，避免污染提交。
 - **publish 前不 dry-run** —— 会发布所有被发现技能，先 `--dry-run` 确认无 error 再发布。
@@ -203,10 +203,10 @@ HTTPS_PROXY=http://127.0.0.1:<代理端口> HTTP_PROXY=http://127.0.0.1:<代理�
 
 ### 7. 常见阻塞与处理（2026-09 实测）
 
-**① `gh` 可能不在当前 shell 的 PATH**：2026-11-10 复测用户 PATH 已含 gh 目录，但当日 07:04 之前启动的终端仍拿不到，裸敲 `gh` 报 `command not found`。判不出当前窗口属于哪一类，所以一律用全路径调用：
+**① `gh` 可能不在当前 shell 的 PATH**：复测用户 PATH 已含 gh 目录，但当日 07:04 之前启动的终端仍拿不到，裸敲 `gh` 报 `command not found`。判不出当前窗口属于哪一类，所以一律用全路径调用：
 
 ```bash
-"$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe" skill publish --tag v0.3.0 .
+"$GH" skill publish --tag v0.3.0 .   # $GH 按 github-push §0 当场解析
 ```
 
 **② `--tag` 仍会交互**：即使指定了 `--tag`，publish 在最后仍会问
@@ -237,24 +237,24 @@ grep -rlE "apps\.googleusercontent\.com|GOCSPX-|sk-[A-Za-z0-9]{20,}" skills/
 
 **⑤ 新建仓库时 `gh repo create` 不支持 `--topic`**（实测 2.106.1，报 unknown flag）：主题用 `gh repo create <repo> --public --description <desc>` 建库后，再 `gh repo edit <repo> --add-topic agent-skills` 单独加；description 也在 repo create/edit 里设。
 
-**⑤ 静默假绿：publish 返回 0 却没建 release（2026-11-10 实测）**：本机用 `env VAR=... gh ...`、`timeout ... gh ...` 包装，或把输出重定向到文件时，`gh skill publish --tag vX.Y.Z .` 会**零输出、退出码 0、但不创建任何 release**。这不是凭证权限问题（scopes 含 `repo`），而是包装方式让这条 preview 命令在非交互终端里提前静默退出。正确写法是 shell **直接变量赋值前缀**，输出走终端或 `tee`：
+**⑤ 静默假绿：publish 返回 0 却没建 release（实测）**：本机用 `env VAR=... gh ...`、`timeout ... gh ...` 包装，或把输出重定向到文件时，`gh skill publish --tag vX.Y.Z .` 会**零输出、退出码 0、但不创建任何 release**。这不是凭证权限问题（scopes 含 `repo`），而是包装方式让这条 preview 命令在非交互终端里提前静默退出。正确写法是 shell **直接变量赋值前缀**，输出走终端或 `tee`：
 
 ```bash
 cd <发布目录>
-printf 'n\n' | "$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe" skill publish --tag vX.Y.Z .
+printf 'n\n' | "$GH" skill publish --tag vX.Y.Z .   # $GH 按 github-push §0 当场解析
 ```
 
-挂不挂代理前缀按 github-push 第 2 步当场探测决定，不要把示例里的前缀当固定项：实测 2026-11-20 照历史示例挂代理前缀发布，而该端口当场已 CLOSED，`connectex` 拒连、release 未创建（失败干净无残留，去前缀直连 api 即成）。
+挂不挂代理前缀按 github-push 第 2 步当场探测决定，不要把示例里的前缀当固定项：实测：照历史示例挂代理前缀发布，而该端口当场已 CLOSED，`connectex` 拒连、release 未创建（失败干净无残留，去前缀直连 api 即成）。
 
 发布后**必须回查远端**才算成功，不能只看退出码：
 
 ```bash
-"$USERPROFILE/AppData/Local/Programs/gh/bin/gh.exe" release view vX.Y.Z --repo <owner>/<repo>
+"$GH" release view vX.Y.Z --repo <owner>/<repo>
 ```
 
-**⑥ 另一种假绿：release 建了但内容是旧的（2026-11-11 实测）**：与第 ⑤ 条相反，这次 `publish` 打印 `✓ Published v5.18.0`、退出码 0、release 与 tag 都真实存在，但 tag 指向的是**远端已有的旧 commit**，远端默认分支（当次为 `main`）没动，本次新增文件在远端全部 `Not Found`。成因是漏了端到端流程第 ③ 步的 push。判据不能是「release 在不在」，而必须是「远端默认分支的内容指纹（tree sha）等于本地发布树的 tree sha」，并抽查新文件确实可见。回查命令见端到端流程第 ⑥ 步。
+**⑥ 另一种假绿：release 建了但内容是旧的（实测）**：与第 ⑤ 条相反，这次 `publish` 打印 `✓ Published v5.18.0`、退出码 0、release 与 tag 都真实存在，但 tag 指向的是**远端已有的旧 commit**，远端默认分支（当次为 `main`）没动，本次新增文件在远端全部 `Not Found`。成因是漏了端到端流程第 ③ 步的 push。判据不能是「release 在不在」，而必须是「远端默认分支的内容指纹（tree sha）等于本地发布树的 tree sha」，并抽查新文件确实可见。回查命令见端到端流程第 ⑥ 步。
 
-**发布说明里的对比链接要核对**：`publish` 自动生成的 `**Full Changelog**: .../compare/<基线>...<新tag>` 基线可能指错（2026-11-11 实测指向上上版 `v5.16.3`，而真正的上一版是 `v5.17.0`）。先用 compare 端点确认基线有效（`status=ahead` 且 `total_commits` 合理），再按需修正说明文字，不要动 tag 与资产：
+**发布说明里的对比链接要核对**：`publish` 自动生成的 `**Full Changelog**: .../compare/<基线>...<新tag>` 基线可能指错（实测指向上上版 `v5.16.3`，而真正的上一版是 `v5.17.0`）。先用 compare 端点确认基线有效（`status=ahead` 且 `total_commits` 合理），再按需修正说明文字，不要动 tag 与资产：
 
 ```bash
 # 读当前说明，确认基线版本
@@ -269,7 +269,7 @@ printf '%s' '{"body":"**Full Changelog**: https://github.com/<owner>/<repo>/comp
 
 ### 8. 认证与网络
 
-- **通路按当场探测结果选，没有「国内环境一律走代理」这回事**：2026-11-11 实测同一台机器上 git 直连被 reset、顶 IP 全断、只有本机代理可用，但 `gh` 直连 `api.github.com` 却是通的；另一天则直连可用、代理全关。按 `SKILL.md` 第 4 步的三行自检和 `github-push` 第 2 步选路，端口不要照抄任何固定值。
+- **通路按当场探测结果选，没有「国内环境一律走代理」这回事**：实测同一台机器上 git 直连被 reset、顶 IP 全断、只有本机代理可用，但 `gh` 直连 `api.github.com` 却是通的；另一天则直连可用、代理全关。按 根 `SKILL.md` §3 开工自检与 `github-push` 第 2 步选路，端口不要照抄任何固定值。
 - 需要挂代理时：`git -c http.proxy=http://127.0.0.1:<当场探到的端口> ... push`；`gh` 与 REST 走 `HTTPS_PROXY`/`HTTP_PROXY` 环境变量。挂代理时**不要**再叠加 `--resolve` / `curloptResolve`，否则流量绕过代理。
 - push 卡住（疑似认证等待）时先 `gh auth setup-git` 配置 credential helper。
 

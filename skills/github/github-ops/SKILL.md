@@ -77,7 +77,7 @@ gh issue create --title "..." --body "..." --attach ./before.png --attach ./afte
 - **重复问题**：`gh issue close <number> --duplicate-of <other-number>`，它比 `--comment` 更准，会在两条 issue 间留下重复关系。出口：`state` 为 closed 且 `stateReason` 为 `DUPLICATE`。
 - **讨论失控**：`gh issue lock <number> --reason off_topic`（可选值 `off_topic|too heated|resolved|spam`），事后 `gh issue unlock <number>`。出口：`gh api repos/{owner}/{repo}/issues/<number> --jq .locked` 为 false（`gh issue view` 的 JSON 字段里没有 `locked`，只能走 api 核）。
 - **需要第一眼看到**（安全公告、征集复现）：`gh issue pin <number>`，取消置顶用 `gh issue unpin <number>`，两者都接受 issue URL 作为参数。出口：仓库首页 Pinned 区出现（或消失）该 issue。
-- **误关或复发**：`gh issue reopen <number> --comment "2026-09-25 在 v1.8.4 复现，重开"`。带一句说明，免得别人以为是机器人误操作。
+- **误关或复发**：`gh issue reopen <number> --comment " 在 v1.8.4 复现，重开"`。带一句说明，免得别人以为是机器人误操作。
 
 要用户提供最小复现时，让对方发 gist 而不是把 200 行代码贴进评论。gist 是账号下的对象、不挂在仓库上，建、查、改名、删除都在 github-cli 第 5 步。
 
@@ -112,7 +112,7 @@ gh discussion edit <number> --title "..." --category Ideas --add-label "good-fir
 
 ```bash
 gh pr list --state open --limit 50
-gh pr list --state merged --base main --search "merged:>2026-09-01"   # 回溯合并记录
+gh pr list --state merged --base main --search "merged:>"   # 回溯合并记录
 gh pr view <number> --json mergeable,mergeStateStatus,reviewDecision,additions,deletions
 gh pr checks <number>                    # CI 各项；--watch 跟到结束，--required 只看必需项
 gh pr diff <number> --name-only          # 只看改了哪些文件；--patch 输出可 git apply 的补丁
@@ -150,7 +150,7 @@ gh pr merge <number> --disable-auto               # 撤掉自动合并
 
 `--delete-branch` 会在合并后删掉分支；这条分支还要给别的 PR 用时去掉该参数，否则下一次 `gh pr checkout` 报分支不存在。
 
-**堆叠 PR（stacked PRs）**：一串互相依赖的 PR 链，底 PR 打向主干、上面每个 PR 打向下面那个分支。**识别信号**：`gh pr view <number> --json baseRefName` 的值不是默认分支而是另一条 feature 分支，或用户提到 stack、分层、依赖 PR。注意 `gh pr view --json` 没有堆叠字段（实测 `--json stacked` 报 `Unknown JSON field`），堆叠信息由官方扩展 `gh-stack` 提供（2026-12-06 实测 `gh extension install github/gh-stack` 装 v0.3.0，命令组 `gh stack`）：
+**堆叠 PR（stacked PRs）**：一串互相依赖的 PR 链，底 PR 打向主干、上面每个 PR 打向下面那个分支。**识别信号**：`gh pr view <number> --json baseRefName` 的值不是默认分支而是另一条 feature 分支，或用户提到 stack、分层、依赖 PR。注意 `gh pr view --json` 没有堆叠字段（实测 `--json stacked` 报 `Unknown JSON field`），堆叠信息由官方扩展 `gh-stack` 提供（实测 `gh extension install github/gh-stack` 装 v0.3.0，命令组 `gh stack`）：
 
 ```bash
 gh extension install github/gh-stack          # 一次性安装
@@ -162,11 +162,11 @@ gh stack rebase / gh stack rebase --continue  # 级联 rebase；冲突解完后 
 gh stack push --remote <远端>                 # 多 remote 时显式指定
 ```
 
-`gh stack merge` 的 help 原文明确是**原子合并**：从选定点到栈底的整串一次合入、要么全成要么全不动；合中段 PR 等于把它下面的全合了。**红线：堆叠 PR 不用 `gh pr merge` 合**，一律 `gh stack merge`；手工用 `gh pr create --base <另一 feature 分支>` 拼链、逐分支手工 rebase 也是反模式，分别用 `gh stack submit/link` 与 `gh stack rebase` 替代。实测退出码：当前分支不在堆叠里时 `gh stack view --json` 退出码为 2（2026-12-06 在无堆叠的临时仓库实测）；其余退出码以 `gh stack <子命令> --help` 为准，不凭记。
+`gh stack merge` 的 help 原文明确是**原子合并**：从选定点到栈底的整串一次合入、要么全成要么全不动；合中段 PR 等于把它下面的全合了。**红线：堆叠 PR 不用 `gh pr merge` 合**，一律 `gh stack merge`；手工用 `gh pr create --base <另一 feature 分支>` 拼链、逐分支手工 rebase 也是反模式，分别用 `gh stack submit/link` 与 `gh stack rebase` 替代。实测退出码：当前分支不在堆叠里时 `gh stack view --json` 退出码为 2（在无堆叠的临时仓库实测）；其余退出码以 `gh stack <子命令> --help` 为准，不凭记。
 
 **产出**：PR 要么合并、要么给出明确的修改要求，队列里不留"看了没回"的。
 
-**出口**：`gh pr list --json number,updatedAt --jq '.[] | select(.updatedAt < "2026-09-18T00:00:00Z")'` 无输出，即没有 7 天没动静的 PR。长期不活跃的处理策略：issue 满 14 天无活动打 `stale`，PR 满 7 天无活动发一次询问，issue 满 30 天无回应关闭。三条线为什么取这三个数，见 `references/ops.md`。
+**出口**：`gh pr list --json number,updatedAt --jq '.[] | select(.updatedAt < "T00:00:00Z")'` 无输出，即没有 7 天没动静的 PR。长期不活跃的处理策略：issue 满 14 天无活动打 `stale`，PR 满 7 天无活动发一次询问，issue 满 30 天无回应关闭。三条线为什么取这三个数，见 `references/ops.md`。
 
 ## 4 排 CI
 
@@ -304,7 +304,7 @@ jobs:
 
 4. **发布流程**：推 `v*` tag → GitHub Action 自动运行 → `npm publish` 走 OIDC 签名直发 → 无需 2FA、无需网页批准、无需 token。
 
-**验证成功证据**（2026-11-13 dsh-skill-mcp-market 0.5.23）：
+**验证成功证据**（dsh-skill-mcp-market 0.5.23）：
 - `_npmUser.name = "GitHub Actions"`
 - `_npmUser.email = "npm-oidc-no-reply@github.com"`
 - `_npmUser.trustedPublisher = {id: "github", oidcConfigId: "c3e239d7-b6b9-410e-b23c-d78230c9dc1b"}`
@@ -472,7 +472,7 @@ gh secret delete <NAME> / --env <environment> / --org <org>
 
 ## 7.5 Packages 与集成对象
 
-**Packages（ghcr.io 及各语言宿主仓库）**：与 release 并列的第二种产物出口——容器镜像推 `ghcr.io/<owner>/<包名>`，npm/Maven/nuget 各有对应 registry 地址。认证模式固定：CI 里用 `GITHUB_TOKEN`（工作流需 `packages: write` 权限），本机用 PAT 补 `read:packages`/`write:packages` scope。管理走 api：实测**列出包需要 `read:packages` scope，缺了报 403**（2026-12-06 原文：`You need at least read:packages scope to list packages`）；删除包版本属不可恢复动作，需用户确认。发布到 ghcr 的 workflow 写侧在 github-actions。
+**Packages（ghcr.io 及各语言宿主仓库）**：与 release 并列的第二种产物出口——容器镜像推 `ghcr.io/<owner>/<包名>`，npm/Maven/nuget 各有对应 registry 地址。认证模式固定：CI 里用 `GITHUB_TOKEN`（工作流需 `packages: write` 权限），本机用 PAT 补 `read:packages`/`write:packages` scope。管理走 api：实测**列出包需要 `read:packages` scope，缺了报 403**（原文：`You need at least read:packages scope to list packages`）；删除包版本属不可恢复动作，需用户确认。发布到 ghcr 的 workflow 写侧在 github-actions。
 
 **Webhooks**（事件推给自有服务）：`gh api repos/{owner}/{repo}/hooks` 列（实测可用）、`-X POST` 建、`hooks/<id>` PATCH/DELETE；测试投递用 `hooks/<id>/tests` 端点。接收侧的验签与重试不在 gh 域。
 
@@ -517,7 +517,7 @@ gh browse -r / -s / -w / -a / -p           # releases / settings / wiki / action
 gh browse --no-browser                      # 只打印目标 URL，不唤起浏览器（要发链接给别人时用）
 ```
 
-`gh status` 不吃 git 上下文，输出五栏：Assigned Issues、Assigned Pull Requests、Review Requests、Mentions、Repository Activity。`gh issue status` 与 `gh pr status` 相反，要用当前目录的 git remote 推断仓库，站在非 git 目录里报 `failed to run git: fatal: not a git repository`（2026-09-25 实测），换仓库要先 `cd` 过去。
+`gh status` 不吃 git 上下文，输出五栏：Assigned Issues、Assigned Pull Requests、Review Requests、Mentions、Repository Activity。`gh issue status` 与 `gh pr status` 相反，要用当前目录的 git remote 推断仓库，站在非 git 目录里报 `failed to run git: fatal: not a git repository`（实测），换仓库要先 `cd` 过去。
 
 `gh browse` 只负责在浏览器里打开，自己不取内容；取内容用 `gh repo read-file`。想改用别的浏览器靠 `BROWSER` 环境变量。注意 releases 是 `-r/--releases`，没有 `--release`、`--pr`、`--issues` 这类参数。
 
