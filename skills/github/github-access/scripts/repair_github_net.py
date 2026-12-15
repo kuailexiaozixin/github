@@ -444,8 +444,8 @@ def diagnose(st):
             elif "all" not in st["ps_map"] and "https" not in st["ps_map"]:
                 plan.append({"action": "repoint-proxy", "port": ps_open[0],
                              "why": "ProxyServer 是按协议分段形式且缺 https 段，归一为全协议形式"})
-            elif web_ok is None:
-                findings.append("浏览器等效测试无法执行（%s）——归因为工具缺失，不是网络故障" % web_detail)
+            elif st["web_ok"] is None:
+                findings.append("浏览器等效测试无法执行（%s）——归因为工具缺失，不是网络故障" % st["web_detail"])
             else:
                 findings.append("代理与 PAC 都正常仍失败：多为 TLS/证书或浏览器扩展层，脚本不可修")
     else:
