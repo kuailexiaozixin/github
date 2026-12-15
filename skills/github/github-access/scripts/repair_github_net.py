@@ -66,9 +66,25 @@ def _run(cmd, timeout):
         return False, "", "not found: %s" % e
 
 
+def powershell_exe():
+    """动态解析 PowerShell：不写死 PATH 里的裸名，Git Bash/IDE 终端常没有它。"""
+    found = shutil.which("powershell") or shutil.which("powershell.exe")
+    if found:
+        return found
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    for rel in (r"System32\WindowsPowerShell\v1.0\powershell.exe",
+                r"Sysnative\WindowsPowerShell\v1.0\powershell.exe"):
+        c = os.path.join(root, rel)
+        if os.path.isfile(c):
+            return c
+    return None
+
 def ps_run(script, timeout=30):
     """跑一段 PowerShell（无 profile）。返回 (ok, stdout, stderr)。"""
-    return _run(["powershell", "-NoProfile", "-Command", script], timeout)
+    exe = powershell_exe()
+    if not exe:
+        return False, "", "PowerShell 不可用：本机未找到 powershell.exe"
+    return _run([exe, "-NoProfile", "-Command", script], timeout)
 
 
 def hr(title):
@@ -252,6 +268,8 @@ def web_test(target="https://github.com", timeout_sec=20):
           "catch{$m=$_.Exception.Message -replace \"`r|`n\",' ';Write-Output ('FAIL ' + $m)}"
           ) % (target, timeout_sec)
     ok, out, err = ps_run(ps, timeout_sec + 15)
+    if "PowerShell 不可用" in (err or ""):
+        return None, err.strip()   # None = 无法判定，不是网络失败
     line = (out or "").strip().splitlines()[0] if (out or "").strip() else ""
     if line.startswith("OK "):
         return True, line[3:]
@@ -367,7 +385,8 @@ def print_state(st):
 
     hr("4 浏览器等效通路（系统默认代理+DNS 的 HTTPS）")
     print("https://%s -> %s" % (st["host"],
-          ("OK " + st["web_detail"]) if st["web_ok"] else ("FAIL " + st["web_detail"])))
+          ("OK " + st["web_detail"]) if st["web_ok"] else
+          (("SKIP " + st["web_detail"]) if st["web_ok"] is None else ("FAIL " + st["web_detail"]))))
 
 
 def diagnose(st):
@@ -425,6 +444,8 @@ def diagnose(st):
             elif "all" not in st["ps_map"] and "https" not in st["ps_map"]:
                 plan.append({"action": "repoint-proxy", "port": ps_open[0],
                              "why": "ProxyServer 是按协议分段形式且缺 https 段，归一为全协议形式"})
+            elif web_ok is None:
+                findings.append("浏览器等效测试无法执行（%s）——归因为工具缺失，不是网络故障" % web_detail)
             else:
                 findings.append("代理与 PAC 都正常仍失败：多为 TLS/证书或浏览器扩展层，脚本不可修")
     else:
