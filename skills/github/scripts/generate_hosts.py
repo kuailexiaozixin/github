@@ -312,13 +312,23 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
             allowed = {ip: c for ip, c in counter.items() if ip_allowed(ip, nets)}
             dropped = {ip: c for ip, c in counter.items() if not ip_allowed(ip, nets)}
             probes: dict[str, Any] = {}
+            dropped_by_http: dict[str, int] = {}
             if verify_overseas:
+                # 仅在国内 self-hosted runner（显式开 verify_overseas）时，用 GET 探测
+                # 结果 + 分组 allow_status 剔除「握手通但不供 HTTP」的 IP。
+                # 云端默认关闭此路径，避免海外视角误杀国内可达 IP —— 核心哲学不变。
                 with ThreadPoolExecutor(max_workers=min(16, max(len(allowed), 1))) as ex:
                     futs = {ex.submit(probe_overseas, host, ip, group["probe_path"]): ip
                             for ip in allowed}
                     for f in as_completed(futs):
                         r = f.result()
                         probes[r["ip"]] = r
+                allow = set(group.get("allow_status") or [])
+                if allow:
+                    for ip in list(allowed):
+                        st = probes.get(ip, {}).get("status", 0)
+                        if st not in allow:
+                            dropped_by_http[ip] = allowed.pop(ip)
             ranked = sorted(
                 allowed,
                 key=lambda ip: score(ip, allowed[ip], ok_src, nets, rank_by_latency,
@@ -340,6 +350,7 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
                 single_map[host] = chosen[0]
             g_rows.append({"host": host, "doh_sources_ok": ok_src,
                            "resolved": dict(counter), "dropped_by_whitelist": dropped,
+                           "dropped_by_http": dropped_by_http,
                            "chosen": chosen, "reused_from": reuse, "overseas_probes": probes})
         report["hosts"][group["name"]] = g_rows
 
