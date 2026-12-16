@@ -1,0 +1,109 @@
+name: Update GitHub Access Pack
+
+# 运行环境：GitHub Actions 官方 runner（海外 Ubuntu），完全不依赖本机。
+# 方案与设计灵魂见 skills/github/references/access-pack.md。
+#
+# 目录形态：本仓库是 gh skill 虚拟树，技能内容在 skills/github/ 下；
+# workflow 必须放仓库根 .github/workflows/ 才会被 GitHub 执行。
+on:
+  schedule:
+    - cron: '17 */4 * * *'          # 每 4 小时；anycast 轮换快
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'skills/github/scripts/**'
+      - '.github/workflows/update-hosts.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-access-pack
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    # 官方 runner 在海外：判据用「国内DoH+meta官方段+收敛度」，与 runner 位置无关。
+    # 若要真正国内实测排序/存活：
+    #   1) 在有国内网络的机器装 self-hosted runner，打 label: domestic
+    #   2) 把下一行改成 runs-on: [self-hosted, domestic]
+    #   3) 在下方命令追加 --rank-by-latency --verify-overseas
+    #   其余逻辑无需改动。
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # 纯标准库，无需 pip install。setup-python 仅为固定版本、保证可复现。
+
+      - name: Syntax check
+        run: python -m py_compile skills/github/scripts/generate_hosts.py
+
+      - name: Generate access pack
+        # 不传 --meta-file：云端现拉 api.github.com/meta 与国内 DoH。
+        # 失败时脚本自动用 skills/github/scripts/.meta_cache.json 兜底（随仓库提交）。
+        run: |
+          python skills/github/scripts/generate_hosts.py \
+            --out-dir skills/github/output \
+            --max-ips 3 \
+            --no-overseas \
+            --cache skills/github/scripts/.meta_cache.json
+
+      - name: Validate output
+        run: |
+          python - <<'PY'
+          import json, ipaddress
+          from pathlib import Path
+          out = Path("skills/github/output")
+          hosts = (out/"hosts").read_text(encoding="utf-8")
+          single = (out/"hosts_single").read_text(encoding="utf-8")
+          report = json.loads((out/"report.json").read_text(encoding="utf-8"))
+          meta = json.loads((out/"meta_snapshot.json").read_text(encoding="utf-8"))
+
+          # 1) 区块标记成对
+          assert hosts.count("github-hosts-begin")==1 and hosts.count("github-hosts-end")==1
+          # 2) 每条 host 记录：合法IP + 落在 meta 官方段
+          nets=[]
+          for k in ("web","api","git","pages","shared_ingress"):
+              for c in meta.get(k,[]):
+                  if ":" not in c:
+                      nets.append(ipaddress.ip_network(c,strict=False))
+          rows=[l for l in hosts.splitlines() if l and not l.startswith("#")]
+          assert rows
+          for line in rows:
+              ip,host=line.split()
+              ipaddress.ip_address(ip)
+              assert any(ipaddress.ip_address(ip) in n for n in nets), f"{ip} 非官方段"
+          # 3) SSH / 域名 / 验签等派生产物非空
+          for f in ("known_hosts","ssh-fingerprints.txt","official-ips.txt",
+                    "official-domains.txt","commit-signing-key.asc","meta_snapshot.json"):
+              assert (out/f).stat().st_size > 0, f"{f} 为空"
+          assert "github.com ssh-ed25519" in (out/"known_hosts").read_text(encoding="utf-8")
+          # 4) 覆盖率 >= 80%
+          total=sum(len(v) for v in report["hosts"].values())
+          covered=sum(1 for v in report["hosts"].values() for r in v if r["chosen"])
+          rate=covered/total if total else 0
+          print(f"覆盖率 {covered}/{total}={rate:.0%}")
+          assert rate>=0.8, f"覆盖率过低 {rate:.0%}"
+          # 5) 单IP版行数 == 覆盖域名数
+          srows=[l for l in single.splitlines() if l and not l.startswith("#")]
+          assert len(srows)==covered
+          print("Validate 通过")
+          PY
+
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add skills/github/output skills/github/scripts/.meta_cache.json
+          if git diff --cached --quiet; then
+            echo "No changes, skip commit."
+          else
+            git commit -m "chore: refresh access pack $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi

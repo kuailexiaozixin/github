@@ -1,0 +1,74 @@
+{
+  "_comment": "域名分组。group 决定用 meta 的哪个官方段做白名单；probe_path 是存活验证路径；strict=true 表示网页型域名，要求 HTTP 2xx-3xx 且内容像 GitHub；allow_status 是判定为连通的状态码白名单。",
+  "_meta_note": "meta_key 取值见 api.github.com/meta 顶层键：web / api / git / pages / shared_ingress。raw/objects/assets 走 pages 段（185.199.108.0/22）与 web 段并集。",
+  "groups": [
+    {
+      "name": "web",
+      "meta_keys": ["web", "shared_ingress"],
+      "probe_path": "/login",
+      "strict": true,
+      "allow_status": [200, 201, 202, 204, 301, 302, 303, 307, 308],
+      "hosts": [
+        "github.com",
+        "github.io",
+        "github.dev",
+        "gist.github.com",
+        "githubstatus.com",
+        "github.community"
+      ]
+    },
+    {
+      "name": "api",
+      "meta_keys": ["api", "web"],
+      "probe_path": "/",
+      "strict": false,
+      "allow_status": [200, 301, 302, 400, 401, 403, 404],
+      "hosts": [
+        "api.github.com",
+        "uploads.github.com"
+      ]
+    },
+    {
+      "name": "codeload",
+      "meta_keys": ["git", "web"],
+      "probe_path": "/cli/cli/tar.gz/refs/heads/trunk",
+      "strict": false,
+      "allow_status": [200, 301, 302, 404],
+      "hosts": [
+        "codeload.github.com"
+      ]
+    },
+    {
+      "name": "raw",
+      "meta_keys": ["web", "pages"],
+      "probe_path": "/cli/cli/trunk/README.md",
+      "strict": false,
+      "allow_status": [200, 301, 302, 404],
+      "hosts": [
+        "raw.githubusercontent.com",
+        "raw.github.com"
+      ]
+    },
+    {
+      "name": "assets",
+      "meta_keys": ["web", "pages"],
+      "probe_path": "/",
+      "strict": false,
+      "allow_status": [200, 301, 302, 403, 404],
+      "hosts": [
+        "github.githubassets.com",
+        "avatars.githubusercontent.com",
+        "avatars0.githubusercontent.com",
+        "avatars1.githubusercontent.com",
+        "avatars2.githubusercontent.com",
+        "avatars3.githubusercontent.com",
+        "avatars4.githubusercontent.com",
+        "avatars5.githubusercontent.com",
+        "camo.githubusercontent.com",
+        "user-images.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "media.githubusercontent.com"
+      ]
+    }
+  ]
+}

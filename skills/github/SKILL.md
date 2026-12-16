@@ -52,4 +52,5 @@ description: "GitHub 全场景技能（统一入口，含 12 个子技能）。�
 - `references/environment.md`：环境与凭证的历史实测读数，兼「正文易变读数登记」（gh 版本/安装/哈希/端口/日期戳集中收纳，正文不内联；整体更新只改这里，非当前状态）。
 - `references/access.md`：网络数据（按 host 的 IP 表、镜像/代理状态、重测脚本）。
 - `references/network-repair.md`：浏览器打不开 GitHub 时的系统配置层诊断与修复全流程（WinINET/DNS/hosts/WinHTTP，含 repair_github_net.py 与回滚流程），从 github-access §7 下沉。
+- `references/access-pack.md`：云端 Action 定时生成「国内视角 GitHub 访问资料包」的设计方案与产能清单；实现为仓库根 `.github/workflows/update-hosts.yml` 加 `scripts/generate_hosts.py`、`scripts/domains.json`，产出在 `output/`（hosts、known_hosts、官方 IP 与域名清单等）。
 - `references/ops.md`、`references/push.md`、`references/search.md`：运维、推送、搜索主线的论证来源，只答"阈值与取舍为什么这样定"；命令在对应子技能正文。

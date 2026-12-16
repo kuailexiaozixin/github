@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""generate_hosts.py — 在 GitHub Actions 云端生成「国内视角」GitHub 访问资料包。
+
+═══ 运行环境：GitHub Actions 官方 runner（海外 Ubuntu），不依赖任何本机环境 ═══
+
+设计灵魂（详见 README.md）：
+  runner 在海外，从海外测的延迟/存活不代表国内家庭宽带。因此本脚本的判据全是
+  「与 runner 物理位置无关」的信号：
+    1) 国内递归 DoH（阿里/腾讯/1.12.12.12）——递归出口在国内，返回国内 GSLB
+       针对国内调度的 A 记录；云端可正常访问这些端点（已实测）。
+    2) api.github.com/meta 官方段白名单——动态拉取，杜绝污染 IP 与过期静态段。
+    3) 多源 DoH 收敛度排序——不按海外延迟。
+  海外存活验证默认关闭（--verify-overseas 可选）：海外链路的 301/超时会误杀
+  国内可达的 IP，只可作参考，不作判据。要真正国内实测，把本 Action 放到国内
+  self-hosted runner 并加 --rank-by-latency --verify-overseas，逻辑无需改动。
+
+═══ 产能（meta 一次拉取，零额外网络成本，全部一并产出）═══
+  hosts / hosts_single   hosts 列表（多 IP / 单 IP）
+  known_hosts            SSH 主机公钥（防中间人）
+  ssh-fingerprints.txt   SSH 指纹校验清单
+  official-ips.txt       分类官方 IP 段（防火墙/分流白名单）
+  official-domains.txt   官方域名清单（分流/代理规则）
+  meta_snapshot.json     meta 原始快照（可追溯）
+  report.json            本次生成的完整证据
+
+零第三方依赖：仅 Python 标准库。
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import socket
+import ssl
+import sys
+import time
+import urllib.request
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+
+# 国内递归 DoH：递归出口在国内 → 返回国内 GSLB 视角的 IP（云端可访问，已实测）
+DOMESTIC_DOH = [
+    "https://dns.alidns.com/resolve",
+    "https://1.12.12.12/dns-query",
+    "https://doh.pub/dns-query",
+]
+OVERSEAS_DOH = [
+    "https://cloudflare-dns.com/dns-query",
+    "https://dns.google/resolve",
+]
+META_URL = "https://api.github.com/meta"
+UA = "Mozilla/5.0 (compatible; github-hosts-action/2.0)"
+BLOCK_BEGIN = "# >>> github-hosts-begin (auto generated) >>>"
+BLOCK_END = "# <<< github-hosts-end <<<"
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+# ── 网络原语 ──────────────────────────────────────────────────────────────
+
+def http_get(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> str:
+    h = {"User-Agent": UA}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+# ── 1. meta：唯一权威数据源 ──────────────────────────────────────────────
+
+def load_meta(url: str = META_URL, cache: Path | None = None,
+              meta_file: Path | None = None, retries: int = 3) -> dict[str, Any]:
+    """拉 meta；云端默认走网络，失败用缓存。meta_file 仅供本机离线验证。"""
+    if meta_file is not None:
+        data = json.loads(meta_file.read_text(encoding="utf-8"))
+        log(f"[meta] 从 --meta-file 读取（离线验证模式）：{meta_file}")
+        return _check_meta(data)
+    last = None
+    for i in range(1, retries + 1):
+        try:
+            data = _check_meta(json.loads(http_get(url, timeout=25)))
+            log(f"[meta] 拉取成功：web={len(data.get('web', []))} git={len(data.get('git', []))} "
+                f"ssh_keys={len(data.get('ssh_keys', []))} domains组={len(data.get('domains', {}))}")
+            if cache:
+                cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            return data
+        except Exception as e:
+            last = e
+            log(f"[meta] 第 {i}/{retries} 次失败：{type(e).__name__}")
+            time.sleep(1)
+    if cache and cache.exists():
+        log(f"[meta] 网络失败，用缓存 {cache}（注意：缓存会过时，产出时间戳已标注）")
+        return _check_meta(json.loads(cache.read_text(encoding="utf-8")))
+    raise RuntimeError(f"无法获取 meta 且无缓存：{last}") from last
+
+
+def _check_meta(data: dict[str, Any]) -> dict[str, Any]:
+    for key in ("web", "git", "api", "ssh_keys", "domains"):
+        if key not in data:
+            raise ValueError(f"meta 缺少 {key}，内容不可信")
+    return data
+
+
+def build_whitelist(meta: dict[str, Any], group: dict[str, Any]) -> list[ipaddress.IPv4Network]:
+    nets: list[ipaddress.IPv4Network] = []
+    for key in group.get("meta_keys", ["web"]):
+        for cidr in meta.get(key, []):
+            if ":" in cidr:
+                continue
+            try:
+                nets.append(ipaddress.ip_network(cidr, strict=False))
+            except ValueError:
+                pass
+    return nets
+
+
+def ip_allowed(ip: str, nets: list[ipaddress.IPv4Network]) -> bool:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in nets)
+
+
+# ── 2. DoH 解析 ───────────────────────────────────────────────────────────
+
+def doh_resolve(endpoint: str, host: str, timeout: int = 12) -> list[str]:
+    url = f"{endpoint}?name={host}&type=A"
+    data = json.loads(http_get(url, {"accept": "application/dns-json"}, timeout))
+    ips: list[str] = []
+    for ans in data.get("Answer", []):
+        if ans.get("type") == 1:
+            ip = ans.get("data", "")
+            try:
+                ipaddress.ip_address(ip)
+                ips.append(ip)
+            except ValueError:
+                pass
+    return ips
+
+
+def resolve_host(host: str, endpoints: list[str], workers: int = 8) -> tuple[Counter, int]:
+    counter: Counter = Counter()
+    ok = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(doh_resolve, ep, host): ep for ep in endpoints}
+        for f in as_completed(futs):
+            try:
+                counter.update(set(f.result()))
+                ok += 1
+            except Exception as e:
+                log(f"  [doh] {futs[f]} 解析 {host} 失败：{type(e).__name__}")
+    return counter, ok
+
+
+# ── 3. 海外存活验证（默认关闭，仅参考，不参与排序/剔除）──────────────────
+
+def probe_overseas(host: str, ip: str, path: str, timeout: float = 4.0) -> dict[str, Any]:
+    r = {"ip": ip, "status": 0, "ms": -1.0, "reachable": False}
+    t0 = time.perf_counter()
+    s = ss = None
+    try:
+        s = socket.create_connection((ip, 443), timeout=timeout)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        ss = ctx.wrap_socket(s, server_hostname=host)
+        ss.settimeout(timeout)
+        ss.sendall((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
+                    "Connection: close\r\n\r\n").encode("ascii"))
+        first = ss.recv(128).decode("latin1", "replace")
+        parts = first.split()
+        if first.startswith("HTTP/") and len(parts) >= 2 and parts[1].isdigit():
+            r["status"] = int(parts[1])
+        r["reachable"] = r["status"] > 0
+    except Exception:
+        pass
+    finally:
+        r["ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        for c in (ss, s):
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+    return r
+
+
+# ── 4. 排序：收敛度优先，海外延迟不参与 ──────────────────────────────────
+
+STABLE_PREFIXES = ("140.82.", "185.199.", "192.30.", "20.205.", "20.27.", "20.200.")
+
+
+def score(ip: str, conv: int, total: int, nets: list[ipaddress.IPv4Network],
+          rank_by_latency: bool, ms: float) -> tuple:
+    try:
+        a = ipaddress.ip_address(ip)
+        exact = any(a in n and n.prefixlen == 32 for n in nets)
+    except ValueError:
+        exact = False
+    return (
+        conv,                                    # 国内 DoH 收敛度：主判据
+        1 if exact else 0,                       # meta 明确列出的 /32 入口
+        1 if ip.startswith(STABLE_PREFIXES) else 0,
+        conv / max(total, 1),
+        (-ms if (rank_by_latency and ms >= 0) else 0),
+    )
+
+
+# ── 5. 派生产出：meta 里 hosts/IP 之外、国内访问 GitHub 真正需要的东西 ──
+
+def write_meta_derivatives(meta: dict[str, Any], out: Path) -> list[str]:
+    produced: list[str] = []
+
+    # known_hosts：SSH 访问 GitHub 防中间人（meta 官方ssh_keys可直接拼）
+    hosts_lines = ["# GitHub SSH host keys · 来自 api.github.com/meta · github.com"]
+    for key in meta.get("ssh_keys", []):
+        hosts_lines.append(f"github.com {key}")
+    (out / "known_hosts").write_text("\n".join(hosts_lines) + "\n", encoding="utf-8")
+    produced.append("known_hosts")
+
+    # SSH 指纹清单
+    fp_lines = ["# GitHub SSH fingerprints · api.github.com/meta"]
+    for algo, fp in meta.get("ssh_key_fingerprints", {}).items():
+        fp_lines.append(f"{algo} {fp}")
+    (out / "ssh-fingerprints.txt").write_text("\n".join(fp_lines) + "\n", encoding="utf-8")
+    produced.append("ssh-fingerprints.txt")
+
+    # 分类官方 IP 段：防火墙 / 分流 / 代理规则白名单（actions 段过大单独不计入主文件）
+    ip_lines = ["# GitHub 官方 IP 段 · api.github.com/meta · 供防火墙/分流白名单"]
+    for key in ("web", "api", "git", "pages", "packages", "hooks",
+                "shared_ingress", "codespaces", "copilot", "importer",
+                "github_enterprise_importer"):
+        segs = meta.get(key, [])
+        if not segs:
+            continue
+        ip_lines.append(f"\n# ---- {key} ({len(segs)} 段) ----")
+        ip_lines += segs
+    (out / "official-ips.txt").write_text("\n".join(ip_lines) + "\n", encoding="utf-8")
+    produced.append("official-ips.txt")
+    # actions 段（数千条）单独成文件，避免污染主清单
+    if meta.get("actions"):
+        (out / "official-ips-actions.txt").write_text(
+            "\n".join(["# GitHub Actions runners · api.github.com/meta"] + meta["actions"]) + "\n",
+            encoding="utf-8")
+        produced.append("official-ips-actions.txt")
+
+    # 官方域名清单：分流 / 代理规则的域名白名单
+    dom_lines = ["# GitHub 官方域名 · api.github.com/meta · 供分流/代理规则"]
+    for group_name, doms in meta.get("domains", {}).items():
+        if isinstance(doms, dict):
+            flat: list[str] = []
+            for v in doms.values():
+                if isinstance(v, list):
+                    flat += [x for x in v if isinstance(x, str)]
+            doms = flat
+        if not doms:
+            continue
+        dom_lines.append(f"\n# ---- {group_name} ----")
+        dom_lines += sorted(set(doms))
+    (out / "official-domains.txt").write_text("\n".join(dom_lines) + "\n", encoding="utf-8")
+    produced.append("official-domains.txt")
+
+    # commit 验签公钥
+    if meta.get("commit_signing_keys"):
+        (out / "commit-signing-key.asc").write_text(
+            "\n".join(meta["commit_signing_keys"]) + "\n", encoding="utf-8")
+        produced.append("commit-signing-key.asc")
+
+    # meta 原始快照（可追溯/可离线复现）
+    (out / "meta_snapshot.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    produced.append("meta_snapshot.json")
+    return produced
+
+
+# ── 6. 编排 ───────────────────────────────────────────────────────────────
+
+def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
+             verify_overseas: bool, rank_by_latency: bool, cache: Path | None,
+             meta_file: Path | None) -> dict[str, Any]:
+    cfg = json.loads(domains_file.read_text(encoding="utf-8"))
+    meta = load_meta(cache=cache, meta_file=meta_file)
+    endpoints = list(DOMESTIC_DOH) + ([] if no_overseas else list(OVERSEAS_DOH))
+    now = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+
+    report: dict[str, Any] = {
+        "generated_at": now,
+        "runner_note": "候选由国内DoH+meta官方段生成，与runner位置无关；存活验证(若开)为海外视角仅供参考",
+        "doh_endpoints": endpoints,
+        "verify_overseas": verify_overseas,
+        "rank_by_latency": rank_by_latency,
+        "meta_counts": {k: len(meta.get(k, [])) for k in
+                        ("web", "api", "git", "pages", "ssh_keys")},
+        "hosts": {},
+    }
+
+    all_map: dict[str, list[str]] = {}
+    single_map: dict[str, str] = {}
+    for group in cfg["groups"]:
+        nets = build_whitelist(meta, group)
+        g_rows = []
+        for host in group["hosts"]:
+            counter, ok_src = resolve_host(host, endpoints)
+            allowed = {ip: c for ip, c in counter.items() if ip_allowed(ip, nets)}
+            dropped = {ip: c for ip, c in counter.items() if not ip_allowed(ip, nets)}
+            probes: dict[str, Any] = {}
+            if verify_overseas:
+                with ThreadPoolExecutor(max_workers=min(16, max(len(allowed), 1))) as ex:
+                    futs = {ex.submit(probe_overseas, host, ip, group["probe_path"]): ip
+                            for ip in allowed}
+                    for f in as_completed(futs):
+                        r = f.result()
+                        probes[r["ip"]] = r
+            ranked = sorted(
+                allowed,
+                key=lambda ip: score(ip, allowed[ip], ok_src, nets, rank_by_latency,
+                                     probes.get(ip, {}).get("ms", -1)),
+                reverse=True,
+            )
+            chosen = ranked[:max_ips]
+            all_map[host] = chosen
+            if chosen:
+                single_map[host] = chosen[0]
+            g_rows.append({"host": host, "doh_sources_ok": ok_src,
+                           "resolved": dict(counter), "dropped_by_whitelist": dropped,
+                           "chosen": chosen, "overseas_probes": probes})
+        report["hosts"][group["name"]] = g_rows
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = [BLOCK_BEGIN,
+             f"# 国内视角 GitHub hosts · {now} (UTC+8)",
+             "# 数据源：国内递归 DoH 多源 + api.github.com/meta 官方段白名单",
+             "# 排序按国内DoH收敛度，非海外延迟；订阅 hosts_single 为单IP版", ""]
+    for group in cfg["groups"]:
+        lines.append(f"# ---- {group['name']} ----")
+        for host in group["hosts"]:
+            for ip in all_map.get(host, []):
+                lines.append(f"{ip:<28}{host}")
+        lines.append("")
+    lines.append(BLOCK_END)
+    (out_dir / "hosts").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    single = [BLOCK_BEGIN, f"# 单IP版 · {now} (UTC+8)", ""]
+    for group in cfg["groups"]:
+        for host in group["hosts"]:
+            if host in single_map:
+                single.append(f"{single_map[host]:<28}{host}")
+    single += ["", BLOCK_END]
+    (out_dir / "hosts_single").write_text("\n".join(single) + "\n", encoding="utf-8")
+
+    report["meta_derivatives"] = write_meta_derivatives(meta, out_dir)
+    (out_dir / "report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    total = len(all_map)
+    with_ip = sum(1 for v in all_map.values() if v)
+    log(f"\n[done] 域名 {total}，产出 {with_ip}；派生文件 {len(report['meta_derivatives'])} 个；"
+        f"输出 {out_dir}")
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="云端生成国内视角 GitHub 访问资料包")
+    ap.add_argument("--domains", type=Path, default=HERE / "domains.json")
+    ap.add_argument("--out-dir", type=Path, default=ROOT / "output")
+    ap.add_argument("--max-ips", type=int, default=3)
+    ap.add_argument("--no-overseas", action="store_true", help="只用国内 DoH 源")
+    ap.add_argument("--verify-overseas", action="store_true",
+                    help="做海外存活探测(仅供参考,默认关,海外视角会误杀)")
+    ap.add_argument("--rank-by-latency", action="store_true",
+                    help="让延迟参与排序(仅国内 self-hosted runner 有意义)")
+    ap.add_argument("--cache", type=Path, default=None, help="meta 缓存")
+    ap.add_argument("--meta-file", type=Path, default=None, help="离线meta(仅本机验证用)")
+    args = ap.parse_args(argv)
+    try:
+        generate(args.domains, args.out_dir, args.max_ips, args.no_overseas,
+                 args.verify_overseas, args.rank_by_latency, args.cache, args.meta_file)
+        return 0
+    except Exception as e:
+        log(f"[fatal] {type(e).__name__}: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
