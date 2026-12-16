@@ -4,7 +4,7 @@
 
 ═══ 运行环境：GitHub Actions 官方 runner（海外 Ubuntu），不依赖任何本机环境 ═══
 
-设计灵魂（详见 README.md）：
+设计灵魂（详见 references/access-pack.md）：
   runner 在海外，从海外测的延迟/存活不代表国内家庭宽带。因此本脚本的判据全是
   「与 runner 物理位置无关」的信号：
     1) 国内递归 DoH（阿里/腾讯/1.12.12.12）——递归出口在国内，返回国内 GSLB
