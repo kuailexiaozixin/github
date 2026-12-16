@@ -1,75 +1,78 @@
 # >>> github-hosts-begin (auto generated) >>>
-# 国内视角 GitHub hosts · 2026-12-16T11:04:59+08:00 (UTC+8)
+# 国内视角 GitHub hosts · 2026-12-16T11:52:18+08:00 (UTC+8)
 # 数据源：国内递归 DoH 多源 + api.github.com/meta 官方段白名单
 # 排序按国内DoH收敛度，非海外延迟；订阅 hosts_single 为单IP版
 
 # ---- web ----
-172.139.64.112              github.com
+140.82.112.4                github.com
 20.172.24.160               github.com
-185.199.108.153             github.io
-185.199.110.153             github.io
+57.155.223.240              github.com
+185.199.111.153             github.io
 185.199.109.153             github.io
-172.139.64.112              gist.github.com
-57.166.80.144               gist.github.com
-185.199.108.153             githubstatus.com
-185.199.110.153             githubstatus.com
+185.199.108.153             github.io
+140.82.114.4                gist.github.com
+20.172.24.160               gist.github.com
+185.199.111.153             githubstatus.com
 185.199.109.153             githubstatus.com
-140.82.113.17               github.community
-140.82.113.18               github.community
+185.199.108.153             githubstatus.com
+140.82.112.18               github.community
+140.82.114.18               github.community
+140.82.114.17               github.community
 
 # ---- api ----
-20.205.243.168              api.github.com
-20.29.134.17                api.github.com
-140.82.121.5                api.github.com
-20.29.134.22                uploads.github.com
+140.82.113.5                api.github.com
+140.82.112.5                api.github.com
+140.82.113.14               uploads.github.com
+140.82.112.14               uploads.github.com
 
 # ---- codeload ----
-20.247.166.65               codeload.github.com
+140.82.114.9                codeload.github.com
+20.172.24.161               codeload.github.com
 
 # ---- raw ----
-185.199.111.133             raw.githubusercontent.com
 185.199.108.133             raw.githubusercontent.com
-185.199.109.133             raw.githubusercontent.com
+185.199.110.133             raw.githubusercontent.com
+185.199.111.133             raw.githubusercontent.com
 185.199.110.133             raw.github.com
 185.199.108.133             raw.github.com
 185.199.109.133             raw.github.com
 
 # ---- assets ----
-185.199.110.215             github.githubassets.com
+185.199.109.215             github.githubassets.com
 185.199.111.215             github.githubassets.com
 185.199.108.215             github.githubassets.com
-185.199.111.133             avatars.githubusercontent.com
+185.199.110.133             avatars.githubusercontent.com
 185.199.108.133             avatars.githubusercontent.com
 185.199.109.133             avatars.githubusercontent.com
-185.199.110.133             avatars0.githubusercontent.com
 185.199.108.133             avatars0.githubusercontent.com
-185.199.109.133             avatars0.githubusercontent.com
-185.199.110.133             avatars1.githubusercontent.com
+185.199.110.133             avatars0.githubusercontent.com
+185.199.111.133             avatars0.githubusercontent.com
 185.199.108.133             avatars1.githubusercontent.com
-185.199.109.133             avatars1.githubusercontent.com
-185.199.108.133             avatars2.githubusercontent.com
+185.199.110.133             avatars1.githubusercontent.com
+185.199.111.133             avatars1.githubusercontent.com
 185.199.110.133             avatars2.githubusercontent.com
+185.199.108.133             avatars2.githubusercontent.com
 185.199.109.133             avatars2.githubusercontent.com
-185.199.110.133             avatars3.githubusercontent.com
 185.199.108.133             avatars3.githubusercontent.com
-185.199.109.133             avatars3.githubusercontent.com
-185.199.110.133             avatars4.githubusercontent.com
+185.199.110.133             avatars3.githubusercontent.com
+185.199.111.133             avatars3.githubusercontent.com
 185.199.108.133             avatars4.githubusercontent.com
-185.199.109.133             avatars4.githubusercontent.com
+185.199.110.133             avatars4.githubusercontent.com
+185.199.111.133             avatars4.githubusercontent.com
 185.199.108.133             avatars5.githubusercontent.com
 185.199.110.133             avatars5.githubusercontent.com
-185.199.109.133             avatars5.githubusercontent.com
+185.199.111.133             avatars5.githubusercontent.com
 185.199.110.133             camo.githubusercontent.com
 185.199.108.133             camo.githubusercontent.com
 185.199.109.133             camo.githubusercontent.com
-185.199.108.133             user-images.githubusercontent.com
 185.199.110.133             user-images.githubusercontent.com
+185.199.108.133             user-images.githubusercontent.com
 185.199.109.133             user-images.githubusercontent.com
-185.199.110.133             objects.githubusercontent.com
 185.199.108.133             objects.githubusercontent.com
-185.199.109.133             objects.githubusercontent.com
-185.199.108.133             media.githubusercontent.com
+185.199.110.133             objects.githubusercontent.com
+185.199.111.133             objects.githubusercontent.com
 185.199.110.133             media.githubusercontent.com
+185.199.108.133             media.githubusercontent.com
 185.199.109.133             media.githubusercontent.com
 
 # <<< github-hosts-end <<<
