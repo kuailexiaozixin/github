@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   generate:
-    # 官方 runner 在海外：判据用「国内DoH+meta官方段+收敛度」，与 runner 位置无关。
+    # 官方 runner 在海外：判据用「国内DoH+meta官方段+官方/32入口优先」，与 runner 位置无关。
     # 若要真正国内实测排序/存活：
     #   1) 在有国内网络的机器装 self-hosted runner，打 label: domestic
     #   2) 把下一行改成 runs-on: [self-hosted, domestic]
@@ -55,54 +55,11 @@ jobs:
             --cache skills/github/scripts/.meta_cache.json
 
       - name: Validate output
+        # 校验逻辑唯一来源是 validate_output.py，本地一键脚本也调用它，双端不漂移。
         run: |
-          python - <<'PY'
-          import json, ipaddress
-          from pathlib import Path
-          out = Path("skills/github/output")
-          hosts = (out/"hosts").read_text(encoding="utf-8")
-          single = (out/"hosts_single").read_text(encoding="utf-8")
-          report = json.loads((out/"report.json").read_text(encoding="utf-8"))
-          meta = json.loads((out/"meta_snapshot.json").read_text(encoding="utf-8"))
-
-          # 1) 区块标记成对
-          assert hosts.count("github-hosts-begin")==1 and hosts.count("github-hosts-end")==1
-          # 2) 每条 host 记录：合法IP + 落在 meta 官方段
-          nets=[]
-          for k in ("web","api","git","pages","shared_ingress"):
-              for c in meta.get(k,[]):
-                  if ":" not in c:
-                      nets.append(ipaddress.ip_network(c,strict=False))
-          rows=[l for l in hosts.splitlines() if l and not l.startswith("#")]
-          assert rows
-          for line in rows:
-              ip,host=line.split()
-              ipaddress.ip_address(ip)
-              assert any(ipaddress.ip_address(ip) in n for n in nets), f"{ip} 非官方段"
-          # 3) SSH / 域名 / 验签等派生产物非空
-          for f in ("known_hosts","ssh-fingerprints.txt","official-ips.txt",
-                    "official-domains.txt","commit-signing-key.asc","meta_snapshot.json"):
-              assert (out/f).stat().st_size > 0, f"{f} 为空"
-          assert "github.com ssh-ed25519" in (out/"known_hosts").read_text(encoding="utf-8")
-          # 4) 覆盖率 >= 80%
-          total=sum(len(v) for v in report["hosts"].values())
-          covered=sum(1 for v in report["hosts"].values() for r in v if r["chosen"])
-          rate=covered/total if total else 0
-          print(f"覆盖率 {covered}/{total}={rate:.0%}")
-          assert rate>=0.8, f"覆盖率过低 {rate:.0%}"
-          # 5) 单IP版行数 == 覆盖域名数 - 排除进单IP版的域名（exclude_from_single 契约）
-          srows=[l for l in single.splitlines() if l and not l.startswith("#")]
-          cfg=json.loads(Path("skills/github/scripts/domains.json").read_text(encoding="utf-8"))
-          excluded=set(cfg.get("exclude_from_single", []))
-          covered_single=sum(1 for v in report["hosts"].values() for r in v
-                             if r["chosen"] and r["host"] not in excluded)
-          assert len(srows)==covered_single, f"单IP行数{len(srows)} != 排除后覆盖{covered_single}"
-          # 5b) 被排除域名在单IP版无数据行、文件头有说明
-          for host in excluded:
-              assert all(host not in l for l in srows), f"{host} 不应出现在单IP版"
-          assert "排除" in single, "单IP版缺排除说明注释"
-          print("Validate 通过")
-          PY
+          python skills/github/scripts/validate_output.py \
+            --out-dir skills/github/output \
+            --domains skills/github/scripts/domains.json
 
       - name: Commit if changed
         run: |

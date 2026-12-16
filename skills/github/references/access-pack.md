@@ -60,6 +60,8 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
     ├── SKILL.md                         # 技能入口（本文件由它第4节指针引用）
     ├── scripts/
     │   ├── generate_hosts.py            # 生成脚本（纯标准库，零依赖，无本机路径）
+    │   ├── validate_output.py           # 产出校验（workflow 与本地共用唯一来源，双端不漂移）
+    │   ├── run_access_pack.py           # 本地一键执行（Generate→Validate，与云端 Action 同构）
     │   ├── _net_common.py               # DoH/meta 公共原语（probe/repair/generate 共用，消除重复）
     │   ├── domains.json                 # 域名分组策略
     │   └── .meta_cache.json             # meta 缓存（网络失败兜底，随仓库提交；脚本默认指向它）
@@ -106,7 +108,9 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 
 ## 八、产物如何融入本地工作流（按问题定位，即用即取）
 
-云端产物有双重身份：**对外供订阅**（第六节）＋ **本地技能启动时的权威基线**。local 与云端跑同一份 `generate_hosts.py`、同一套 `_net_common.py` 原语，行为一致、结果一致（确定性派生文件由 meta 决定，逐字相同）。遇到下列问题时，按此流程取用对应产物，不必现场重算：
+云端产物有双重身份：**对外供订阅**（第六节）＋ **本地技能启动时的权威基线**。云端 workflow 与本地执行**同构**：云端跑 `generate_hosts.py` → `validate_output.py`，本地用 `scripts/run_access_pack.py` 一键串起同样两步；校验逻辑只有 `validate_output.py` 一份，双端不漂移。
+
+**双端一致性判据**：由 meta 决定的确定性产物（`known_hosts`、`ssh-fingerprints.txt`、`official-ips.txt`、`official-domains.txt`、`commit-signing-key.asc`）双端逐字一致；`hosts`/`hosts_single` 的 IP 与时间戳随各自 DoH 视角波动，属易变项，不参与逐字对比。遇到下列问题时，按此流程取用对应产物，不必现场重算：
 
 1. **SSH 连 GitHub 怕中间人**（尤其 22 端口被干扰改走 443 时）→ 用 `output/known_hosts`：核对或写入 `~/.ssh/known_hosts` 的 GitHub 主机公钥，来源 `api.github.com/meta` 官方，可与 `ssh-fingerprints.txt` 交叉核对。这是纯增益，与「动态发现 IP」无关，不改连接判据。**勿用现场 `ssh-keyscan` 的结果直接替换**：实测顶官方 IP 连接返回的 SSH banner 有多种（负载到不同后端），现场抓取可能只拿到当次后端；meta 的三把公钥才是完整权威集。
 
