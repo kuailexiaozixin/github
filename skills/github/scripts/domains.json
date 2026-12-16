@@ -1,6 +1,10 @@
 {
   "_comment": "域名分组。group 决定用 meta 的哪个官方段做白名单；probe_path 是存活验证路径；strict=true 表示网页型域名，要求 HTTP 2xx-3xx 且内容像 GitHub；allow_status 是判定为连通的状态码白名单。",
   "_meta_note": "meta_key 取值见 api.github.com/meta 顶层键：web / api / git / pages / shared_ingress。raw/objects/assets 走 pages 段（185.199.108.0/22）与 web 段并集。",
+  "_exclude_note": "exclude_from_single：这些域名不进 hosts_single（单IP版无冗余，且存在 SNI 层阻断等问题，单IP无法回退）；多IP版 hosts 保留，靠多枚 IP 冗余覆盖。",
+  "exclude_from_single": [
+    "gist.github.com"
+  ],
   "groups": [
     {
       "name": "web",

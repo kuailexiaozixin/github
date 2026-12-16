@@ -121,7 +121,7 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 
 4. **配防火墙/Clash/Surge 白名单或分流规则** → `output/official-ips.txt`（分类官方段）、`output/official-domains.txt`；后者**大部分是 Actions/copilot 的 Azure 后端域**（`*.blob.core.windows.net`、`pipelinesghubeus*`、`productionresultssa*` 等，占绝对多数），并非国内访问 GitHub 网页/克隆会碰到的域名——分流规则按需取用，不要整份当成「日常访问域名」。`official-ips-actions.txt` 是数千条 Actions runners 段，单独取用避免污染主清单。
 
-5. **要 hosts 加速/订阅** → 才用 `output/hosts`、`hosts_single`。注意立场：本地技能主线（[access.md](./access.md)）坚持「动态发现优于静态 hosts 列表」，因为静态列表会过期；这两文件定位是**外部订阅分发**，本地即时连接仍走 `probe_github_net.py` 当场 DoH + 同段邻居 + meta 采样。两条路线一脉相承、不矛盾：一个面向发布、一个面向即时。多 IP 版 `hosts` 是首选；`hosts_single` 把每个域名压到单一 IP，对 raw/assets 这类 Fastly 段域名可能因链路瞬时波动而超时，资源下载优先用多 IP 版。
+5. **要 hosts 加速/订阅** → 才用 `output/hosts`、`hosts_single`。注意立场：本地技能主线（[access.md](./access.md)）坚持「动态发现优于静态 hosts 列表」，因为静态列表会过期；这两文件定位是**外部订阅分发**，本地即时连接仍走 `probe_github_net.py` 当场 DoH + 同段邻居 + meta 采样。两条路线一脉相承、不矛盾：一个面向发布、一个面向即时。多 IP 版 `hosts` 是首选；`hosts_single` 把每个域名压到单一 IP，对 raw/assets 这类 Fastly 段域名可能因链路瞬时波动而超时，资源下载优先用多 IP 版。`domains.json` 的 `exclude_from_single` 列出不进单 IP 版的域名（当前为 `gist.github.com`）——它存在 SNI 层阻断、单枚 IP 无法回退，钉进 hosts 反而比走系统解析更糟；单 IP 版文件头会注明排除项，被排除域名请用多 IP 版或代理。
 
 > 统一入口：`scripts/generate_hosts.py` 本地默认 `--cache scripts/.meta_cache.json`，网络受限（如本机 GitHub API 403 rate limit）时自动用缓存兜底并打印过时告警，开箱即跑；缓存超过 `--max-cache-age-days`（默认 7 天）则**拒绝兜底**并提示联网更新（过时白名单会误杀新 IP，比跑不出来更危险），传 0 可显式放宽。云端 workflow 显式传同一路径并把刷新后的缓存提交回仓库。域名自身解析不到白名单内 IP 时（如 codeload），按 `domains.json` 的 `reuse_ips_from` 复用已验证同源 IP；整组无 IP 时不输出空标题行。`domains.json` 每组的 `allow_status`/`strict` 仅在显式 `--verify-overseas`（国内 self-hosted runner）时用于剔除 GET 无响应的 IP——默认云端不开启，避免海外视角误杀，这正是「不在海外判存活」哲学的落点。
 

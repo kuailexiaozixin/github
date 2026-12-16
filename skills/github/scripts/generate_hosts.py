@@ -286,6 +286,8 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
              verify_overseas: bool, rank_by_latency: bool, cache: Path | None,
              meta_file: Path | None, max_cache_age_days: float = 7.0) -> dict[str, Any]:
     cfg = json.loads(domains_file.read_text(encoding="utf-8"))
+    # 单IP版排除名单：这些域名有冗余/回退需求，单枚 IP 反而更脆弱（见 domains.json 注释）
+    exclude_single = set(cfg.get("exclude_from_single", []))
     meta = load_meta(cache=cache, meta_file=meta_file,
                      max_cache_age_days=max_cache_age_days)
     endpoints = list(DOMESTIC_DOH) + ([] if no_overseas else list(OVERSEAS_DOH))
@@ -346,7 +348,7 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
                     reuse = src
                     log(f"  [reuse] {host} 无白名单内 IP，复用 {src} 的 {len(chosen)} 枚")
             all_map[host] = chosen
-            if chosen:
+            if chosen and host not in exclude_single:
                 single_map[host] = chosen[0]
             g_rows.append({"host": host, "doh_sources_ok": ok_src,
                            "resolved": dict(counter), "dropped_by_whitelist": dropped,
@@ -372,7 +374,9 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
     lines.append(BLOCK_END)
     (out_dir / "hosts").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    single = [BLOCK_BEGIN, f"# 单IP版 · {now} (UTC+8)", ""]
+    single = [BLOCK_BEGIN, f"# 单IP版 · {now} (UTC+8)",
+              "# 每域名单枚 IP，无冗余；下列域名已排除，请用多IP版 hosts 或代理："
+              + ("、".join(sorted(exclude_single)) if exclude_single else "无"), ""]
     for group in cfg["groups"]:
         for host in group["hosts"]:
             if host in single_map:
