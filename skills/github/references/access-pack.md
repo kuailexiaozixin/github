@@ -110,7 +110,7 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 
 云端产物有双重身份：**对外供订阅**（第六节）＋ **本地技能启动时的权威基线**。云端 workflow 与本地执行**同构**：云端跑 `generate_hosts.py` → `validate_output.py`，本地用 `scripts/run_access_pack.py` 一键串起同样两步；校验逻辑只有 `validate_output.py` 一份，双端不漂移。
 
-**双端一致性判据**：由 meta 决定的确定性产物（`known_hosts`、`ssh-fingerprints.txt`、`official-ips.txt`、`official-domains.txt`、`commit-signing-key.asc`）双端逐字一致；`hosts`/`hosts_single` 的 IP 与时间戳随各自 DoH 视角波动，属易变项，不参与逐字对比。遇到下列问题时，按此流程取用对应产物，不必现场重算：
+**双端一致性判据**：由 meta 决定的确定性产物（`known_hosts`、`ssh-fingerprints.txt`、`official-ips.txt`、`official-domains.txt`、`commit-signing-key.asc`、`meta_snapshot.json`）双端**语义一致**；`hosts`/`hosts_single` 的 IP 与时间戳随各自 DoH 视角波动，属易变项，不参与逐字对比。对比时注意 Windows 落盘为 CRLF、云端 Linux 为 LF——须先把 `\r\n` 规范化为 `\n` 再比，否则行尾差异会造成假的 DIFF。遇到下列问题时，按此流程取用对应产物，不必现场重算：
 
 1. **SSH 连 GitHub 怕中间人**（尤其 22 端口被干扰改走 443 时）→ 用 `output/known_hosts`：核对或写入 `~/.ssh/known_hosts` 的 GitHub 主机公钥，来源 `api.github.com/meta` 官方，可与 `ssh-fingerprints.txt` 交叉核对。这是纯增益，与「动态发现 IP」无关，不改连接判据。**勿用现场 `ssh-keyscan` 的结果直接替换**：实测顶官方 IP 连接返回的 SSH banner 有多种（负载到不同后端），现场抓取可能只拿到当次后端；meta 的三把公钥才是完整权威集。
 
