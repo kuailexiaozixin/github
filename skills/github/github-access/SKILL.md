@@ -163,6 +163,8 @@ gh run download <run-id> -n app-build -D ./out/
 
 **动作**：`read-file`/`read-dir` 的 help 标注为 preview，参数形态可能随 gh 版本变；脚本里长期用要先 `gh help repo read-file` 对一遍。默认拒绝输出含终端转义序列的文件，确认来源可信才加 `--allow-escape-sequences`；用 `--output` 落盘时写的是原始字节。私有仓库或需要更高配额时带 token（gh 自动用已登录凭证，curl 手搓要 `-H "Authorization: Bearer $GITHUB_TOKEN"`）。
 
+**手搓 API 时的端点选择与响应诊断**：同一件事（读文件/比版本/发布物/CI/源码包/片段/活动）该选哪个端点、拿到非预期状态码怎么分诊，判据表在 `../references/access.md` 第四节的「端点选择器」与「响应诊断」两小节——按需求定端点后再发请求，遇到 403/429/302/410/202 先查表再决定停手还是重试，不要一律换方式重试。
+
 **产出**：本地文件，或读到的内容。
 
 **出口**：`gh repo read-dir` 能列到目标路径、`read-file` 的 `--json size` 与落地文件字节数一致。整仓打包不要克隆时用 `https://github.com/<owner>/<repo>/archive/refs/heads/<分支>.tar.gz`（走 `codeload.github.com`，顶 IP 时要用 codeload 那组 IP）。

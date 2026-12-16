@@ -118,6 +118,44 @@ GET /repos/{owner}/{repo}/releases/latest               # 注意：这是 JSON �
 
 未登录 60 次/小时、带 token 5000 次/小时；批量遍历 blob 很容易吃满配额，先用 `X-RateLimit-Remaining` 响应头看余量（`gh api -i <端点>` 就能看到）。
 
+### 端点选择器：按需求定端点，别混用
+
+同一件事有多个端点，选错的典型代价是拿到一堆元数据却以为拿到了正文（如把 `releases/latest` 当二进制），或把 JSON 端点当纯文本解析出一堆尖括号报错。按需求直接选：
+
+| 要什么 | 端点 / 来源 |
+|---|---|
+| 单文件纯文本 | `raw.githubusercontent.com`（不占 core 额度）|
+| 单文件 + 元数据（sha、download_url） | `GET contents/{path}` |
+| 整棵文件树 | `GET git/trees/{ref}?recursive=1`（超大仓库 `truncated=true`，需按子目录再取）|
+| 两版本差异 | `GET compare/{base}...{head}`（`files[]` 含 patch；`status` 为 ahead/behind/diverged/identical）|
+| 发布物元数据 / 下载 asset | `GET releases/latest`、`GET releases/tags/{tag}`（JSON，不是二进制；asset 走 `browser_download_url`）|
+| CI 状态 / 日志 / 产物 | `GET actions/runs`、`/jobs`、`/artifacts`（artifact 下载是 302 重定向）|
+| 源码包 | `codeload.github.com/<owner>/<repo>/.../archive/<ref>.tar.gz`（不走 API 额度）|
+| 代码片段 | `gist` 端点（`files` 对象 + `raw_url`；`truncated=true` 时正文不全，走 `raw_url`）|
+| 最近活动 | `GET events` 系列（见下，非实时）|
+
+**Events 活动流**：端点族为 `GET /events`（全站）、`/repos/{owner}/{repo}/events`（单仓）、`/users/{u}/events/public`（用户公开）、`/orgs/{org}/events`、`/users/{u}/received_events`（需登录）。每条事件形如 `{id,type,actor:{login},repo:{name},payload,created_at,public}`，按 `type` 分流解析 `payload`（`PushEvent.payload.commits`、`ReleaseEvent.payload.release`）。**官方明确非实时——延迟从数十秒到数小时，不能用于实时监控**，做活动摘要按 `type` 聚合、不按到达时间做即时判断。
+
+### 响应诊断：状态码先分诊，再决定重试还是停手
+
+拿到非预期结果时先按码分流，别一律重试或换方式——很多“失败”其实是配置态或端点用错：
+
+| 现象 | 判定 | 处置 |
+|---|---|---|
+| `403`/`429` + `x-ratelimit-remaining:0` | 主限流 | 停手等 `x-ratelimit-reset`（epoch 秒），不循环重试、不换方式绕过 |
+| `403`/`429` + `retry-after` | secondary 限流 | 等指定秒，指数退避 |
+| `401 Bad credentials` | token 失效或缺 | 刷新 token，不当网络故障处理 |
+| `404` | 资源真不存在 | 换路径 / 确认 owner、repo；web 404 而站点 200 是仓库问题，换 IP 无用 |
+| `422 Validation Failed` | 搜索语法或权限错 | 检查 `repo:` 限定符与 token 权限 |
+| `5xx` | GitHub 服务端 | 稍后重试一次 |
+| `302 Found` | archive / artifact 下载重定向 | 取 `Location`；artifact URL 短时过期 |
+| `410 Gone` | artifact 已过期 | 不重试，重新触发构建 |
+| `202 Accepted` | stats 首次异步计算 | 稍后重试 |
+| `total_count=0` / `[]` | 配置态（未配 Actions、无匹配）| 如实记空，不是故障 |
+| jq 报解析错、响应以 `<` 开头 | 端点返回了 HTML（如 `/markdown` 默认）| 换 `Accept` 头或不走 jq，看原始响应 |
+
+限流分桶（core / search / code_search / graphql 各自独立）与响应头读法见本节前述；`GET /rate_limit` 查询本身不占 core 额度。
+
 ### gh 打不通时：先挂代理重试，仍不通才退回 curl 顶 IP
 
 `gh` 走 `api.github.com`，`--resolve` 是 curl 参数、对 gh 不适用；挂代理时域名由代理侧解析，本机 hosts 也不参与（规则 3）。**但「gh 直连失败」不等于「gh 不可用」**：哪条通只当场探，不照搬任何一次历史读数——`gh` 走 `api.github.com`，该前端直连可用时 `gh` 直连就可用（未登录时提示 auth 是凭证问题，不是网络问题）。因此顺序是——

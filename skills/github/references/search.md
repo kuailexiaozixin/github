@@ -142,6 +142,8 @@ Query-2: "xxx"
 8. `topics`
 9. `license`
 
+**Search API 的排序、分页与高亮**（走 API 端点而非 `gh search` 时）：排序用 `sort=<字段>&order=desc`（仓库域可用 `stars`/`forks`/`updated`，排序模式由需求第 1 步定）；分页用 `page=<n>&per_page=<上限>`，`per_page` 有上限、超过按上限截断，翻页前先看响应头 `Link` 是否还有 `rel="next"`；命中片段高亮用 `text-match` 媒体类型（`Accept: application/vnd.github.text-match+json`），返回项的 `text_matches[].fragment` 与 `matches[].text` 标出命中词在哪段正文——代码搜索据此判断命中上下文，不必再打开文件确认。响应 `total_count` 为 0 是真实无匹配，不是失败；`incomplete_results=true` 表示结果不全，收窄 `q` 再搜而不是当全量用。
+
 ### 4 去重与硬过滤
 
 **硬过滤（默认）**：

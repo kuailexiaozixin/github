@@ -31,7 +31,7 @@ description: "GitHub 开源项目搜索与筛选子技能——按需求把 GitH
 "$GH" api rate_limit --jq '{search:.resources.search,core:.resources.core}'
 ```
 
-实测三档数字：匿名 `search` 10 次/分钟、`core` 60 次/小时；带任一 token `search` 30 次/分钟、`core` 5000 次/小时；匿名的 `code_search` 走 60 次/小时档，因此代码检索必须带 token。
+实测三档数字：匿名 `search` 10 次/分钟、`core` 60 次/小时；带任一 token `search` 30 次/分钟、`core` 5000 次/小时；匿名的 `code_search` 走 60 次/小时档，因此代码检索必须带 token。`rate_limit` 的 `resources` 里还有 `integration`（GitHub App 的独立桶）等其它桶——分桶各自独立，查额度时按端点类型看对应桶，不要用 core 的剩余去推断 search 桶。
 
 **产出**：一个已确认额度档位的会话，以及 `$GH`（路径见 `github-push` 第 0 步，本机 `gh` 不在 PATH）。
 
