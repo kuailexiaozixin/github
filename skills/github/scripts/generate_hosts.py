@@ -42,20 +42,18 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+# 公共网络原语：与 probe_github_net.py / repair_github_net.py 共用同一份实现，
+# 避免 DoH / meta 三处重复。sys.path 加入本目录以便脚本直跑与云端 import 一致。
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import _net_common as net
 
-# 国内递归 DoH：递归出口在国内 → 返回国内 GSLB 视角的 IP（云端可访问，已实测）
-DOMESTIC_DOH = [
-    "https://dns.alidns.com/resolve",
-    "https://1.12.12.12/dns-query",
-    "https://doh.pub/dns-query",
-]
-OVERSEAS_DOH = [
-    "https://cloudflare-dns.com/dns-query",
-    "https://dns.google/resolve",
-]
-META_URL = "https://api.github.com/meta"
+# 端点常量来自公共模块（值逐字保留，行为不变）
+DOMESTIC_DOH = list(net.DOMESTIC_DOH_QUERY_ENDPOINTS)
+OVERSEAS_DOH = list(net.OVERSEAS_DOH_QUERY_ENDPOINTS)
+META_URL = net.META_URL
 UA = "Mozilla/5.0 (compatible; github-hosts-action/2.0)"
 BLOCK_BEGIN = "# >>> github-hosts-begin (auto generated) >>>"
 BLOCK_END = "# <<< github-hosts-end <<<"
@@ -65,15 +63,10 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-# ── 网络原语 ──────────────────────────────────────────────────────────────
+# ── 网络原语（委托公共模块，保留本脚本签名以不改变调用处）────────────────
 
 def http_get(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> str:
-    h = {"User-Agent": UA}
-    if headers:
-        h.update(headers)
-    req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    return net.http_get(url, headers, timeout, ua=UA)
 
 
 # ── 1. meta：唯一权威数据源 ──────────────────────────────────────────────
@@ -99,7 +92,11 @@ def load_meta(url: str = META_URL, cache: Path | None = None,
             log(f"[meta] 第 {i}/{retries} 次失败：{type(e).__name__}")
             time.sleep(1)
     if cache and cache.exists():
-        log(f"[meta] 网络失败，用缓存 {cache}（注意：缓存会过时，产出时间戳已标注）")
+        age_h = (time.time() - cache.stat().st_mtime) / 3600
+        made = datetime.fromtimestamp(cache.stat().st_mtime,
+                                      timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+        log(f"[warn] 离线缓存仅应急：meta 网络拉取失败，改用 {cache}")
+        log(f"[warn] 缓存生成于 {made}（约 {age_h:.1f} 小时前）；官方段会变动，结果可能过时")
         return _check_meta(json.loads(cache.read_text(encoding="utf-8")))
     raise RuntimeError(f"无法获取 meta 且无缓存：{last}") from last
 
@@ -135,18 +132,7 @@ def ip_allowed(ip: str, nets: list[ipaddress.IPv4Network]) -> bool:
 # ── 2. DoH 解析 ───────────────────────────────────────────────────────────
 
 def doh_resolve(endpoint: str, host: str, timeout: int = 12) -> list[str]:
-    url = f"{endpoint}?name={host}&type=A"
-    data = json.loads(http_get(url, {"accept": "application/dns-json"}, timeout))
-    ips: list[str] = []
-    for ans in data.get("Answer", []):
-        if ans.get("type") == 1:
-            ip = ans.get("data", "")
-            try:
-                ipaddress.ip_address(ip)
-                ips.append(ip)
-            except ValueError:
-                pass
-    return ips
+    return net.doh_resolve_urllib(endpoint, host, timeout, ua=UA)
 
 
 def resolve_host(host: str, endpoints: list[str], workers: int = 8) -> tuple[Counter, int]:
@@ -380,9 +366,13 @@ def main(argv: list[str] | None = None) -> int:
                     help="做海外存活探测(仅供参考,默认关,海外视角会误杀)")
     ap.add_argument("--rank-by-latency", action="store_true",
                     help="让延迟参与排序(仅国内 self-hosted runner 有意义)")
-    ap.add_argument("--cache", type=Path, default=None, help="meta 缓存")
+    ap.add_argument("--cache", type=Path, default=HERE / ".meta_cache.json",
+                    help="meta 缓存（默认技能自带 .meta_cache.json，网络失败自动兜底；传空字符串禁用）")
     ap.add_argument("--meta-file", type=Path, default=None, help="离线meta(仅本机验证用)")
     args = ap.parse_args(argv)
+    # 传空字符串时 Path('') == Path('.') 是目录，视为禁用缓存
+    if args.cache is not None and str(args.cache) in ("", ".") :
+        args.cache = None
     try:
         generate(args.domains, args.out_dir, args.max_ips, args.no_overseas,
                  args.verify_overseas, args.rank_by_latency, args.cache, args.meta_file)

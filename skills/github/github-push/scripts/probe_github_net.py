@@ -33,6 +33,14 @@ import shutil
 import socket
 import subprocess
 import sys
+from pathlib import Path
+
+# 公共网络原语：DoH/meta 与 repair/generate 共用一份，消除三处重复。
+# 脚本位于 <root>/github-push/scripts/，公共模块在 <root>/scripts/。
+_COMMON_DIR = Path(__file__).resolve().parents[2] / "scripts"
+if str(_COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(_COMMON_DIR))
+import _net_common as net
 
 # ── 常量 ──────────────────────────────────────────────────────────────────
 
@@ -44,8 +52,8 @@ import sys
 # 用户可以在客户端里改，所以扫端口只是兜底；主力是下面 read_system_proxy()。
 PROXY_PORT_CANDIDATES = (7897, 7890, 7896, 1081, 1080, 10809, 10808, 8080, 8888)
 
-# 公共 DoH 端点。用于「系统 DNS 被污染」这一层。
-DOH_ENDPOINTS = ("https://223.5.5.5/resolve", "https://1.12.12.12/resolve", "https://dns.alidns.com/resolve")
+# 公共 DoH 端点。用于「系统 DNS 被污染」这一层。（常量来自公共模块，值不变）
+DOH_ENDPOINTS = net.DOMESTIC_DOH_ENDPOINTS
 
 # 候选 IP 全部运行时发现，不写死任何地址、不跨会话缓存。
 # 发现顺序：DoH(github.com) → 同 /24 段邻居 → api.github.com/meta 采样的 web CIDR。
@@ -59,15 +67,8 @@ GIT_TIMEOUT = 25       # git ls-remote 超时
 # ── 基础工具 ──────────────────────────────────────────────────────────────
 
 def _run(cmd, timeout):
-    """跑一条命令，返回 (ok, stdout, stderr)。ok 只看退出码。"""
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout)
-        return p.returncode == 0, (p.stdout or ""), (p.stderr or "")
-    except subprocess.TimeoutExpired:
-        return False, "", "timeout after %ss" % timeout
-    except FileNotFoundError as e:
-        return False, "", "not found: %s" % e
+    """跑一条命令，返回 (ok, stdout, stderr)。委托公共实现。"""
+    return net.run_cmd(cmd, timeout)
 
 
 def which(name):
@@ -76,8 +77,7 @@ def which(name):
 
 def curl_base():
     """curl 的公共前缀。--insecure 不在这里加，按需由调用方决定。"""
-    c = which("curl")
-    return [c or "curl"]
+    return [net.curl_path()]
 
 
 # ── 第一层：直连 ──────────────────────────────────────────────────────────
@@ -228,39 +228,15 @@ def proxy_url_of(cfg):
 # ── 第三层：公共 DNS（绕开被污染的系统 DNS）────────────────────────────────
 
 def doh_resolve(host, endpoints=DOH_ENDPOINTS, timeout=8):
-    """用 DoH 解析 A 记录。返回 (ips, used_endpoint, err)。"""
-    for ep in endpoints:
-        cmd = curl_base() + ["-s", "--connect-timeout", "4", "--max-time", str(timeout),
-                             "-H", "accept: application/dns-json",
-                             "%s?name=%s&type=A" % (ep, host)]
-        ok, out, _ = _run(cmd, timeout + 3)
-        if not ok or not out.strip():
-            continue
-        try:
-            d = json.loads(out)
-            ips = [a["data"] for a in d.get("Answer", []) if a.get("type") == 1]
-            if ips:
-                return ips, ep, ""
-        except Exception:
-            continue
-    return [], "", "all DoH endpoints failed"
+    """用 DoH 解析 A 记录。返回 (ips, used_endpoint, err)。委托公共实现。"""
+    return net.doh_resolve(host, endpoints, timeout, err="all DoH endpoints failed")
 
 
 # ── 第四层：GitHub 官方地址段 ─────────────────────────────────────────────
 
 def fetch_meta(api_ip=None):
-    """取 api.github.com/meta。返回 (dict, err)。"""
-    cmd = curl_base() + ["-s", "--connect-timeout", "5", "--max-time", "25"]
-    if api_ip:
-        cmd += ["--resolve", "api.github.com:443:%s" % api_ip]
-    cmd.append("https://api.github.com/meta")
-    ok, out, err = _run(cmd, 30)
-    if not ok or not out.strip().startswith("{"):
-        return {}, err or "empty"
-    try:
-        return json.loads(out), ""
-    except Exception as e:
-        return {}, str(e)
+    """取 api.github.com/meta。返回 (dict, err)。委托公共实现。"""
+    return net.fetch_meta(api_ip)
 
 
 def sample_cidrs(cidrs, per_block=3, max_total=24):
@@ -318,17 +294,41 @@ def same_segment_neighbors(ip, offsets=SAME_SEGMENT_OFFSETS):
     return out
 
 
-def discover_candidates(include_meta=True):
+def load_official_segments(path):
+    """从 access-pack 产物 official-ips.txt 读取官方 IP 段（CIDR 列表）。
+    只取形如 a.b.c.d/n 的纯 IPv4 段，跳过注释。返回 (segments, err)。
+    产物是云端 Action 定时刷新的权威快照，用它可省掉一次实时 fetch_meta。
+    """
+    if not path:
+        return [], ""
+    try:
+        segs = []
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or ":" in s or "/" not in s:
+                continue
+            try:
+                ipaddress.ip_network(s, strict=False)
+                segs.append(s)
+            except ValueError:
+                continue
+        return segs, ""
+    except OSError as e:
+        return [], "%s: %s" % (type(e).__name__, e)
+
+
+def discover_candidates(include_meta=True, whitelist_file=None):
     """运行时发现候选 IP（github.com web 前端）。不写死、不跨会话缓存。
 
     顺序仅为发现顺序、非优先级：
-        DoH(github.com) → 同 /24 段邻居 → api.github.com/meta 采样的 web CIDR
-    返回 dict：candidates 去重列表 + 各来源明细。调用方须逐个用 git 实测是否真可达，
-    因为「curl 通 != git 通」，且任一 IP 只在当次有效。
+        DoH(github.com) → 同 /24 段邻居 → 官方 web CIDR 采样
+    官方段来源：优先用 whitelist_file（access-pack 产物 official-ips.txt，省一次
+    实时 fetch_meta）；未提供或未读到则回退到现场 fetch_meta（原行为）。
+    返回 dict：candidates 去重列表 + 各来源明细。调用方须逐个用 git 实测是否真可达。
     """
     info = {"gh_doh": [], "gh_doh_endpoint": "", "neighbors": [],
             "meta_web_sampled": [], "meta_web_blocks": 0,
-            "meta_err": "", "candidates": []}
+            "meta_err": "", "meta_source": "", "candidates": []}
     seen = set()
 
     def add(ip):
@@ -347,30 +347,36 @@ def discover_candidates(include_meta=True):
             if n not in info["neighbors"]:
                 info["neighbors"].append(n)
 
-    # 2) meta 采样（需要 api 前端 IP）
+    # 2) 官方段采样：优先用产物白名单（省一次实时 fetch_meta），否则现场拉 meta
     if include_meta:
-        api_ips, _, _ = doh_resolve("api.github.com")
-        api_ip = None
-        for a in api_ips:
-            st, _ = probe_https("api.github.com", ip=a, path="/rate_limit", timeout=8)
-            if st.isdigit() and st[0] in "23":
-                api_ip = a
-                break
-        meta, merr = fetch_meta(api_ip)
-        info["meta_err"] = merr or ""
-        if meta:
-            web = meta.get("web") or []
-            info["meta_web_blocks"] = len([c for c in web if ":" not in c])
-            sampled = sample_cidrs(web)
-            info["meta_web_sampled"] = sampled
-            for ip in sampled:
-                add(ip)
+        segs, werr = load_official_segments(whitelist_file)
+        if segs:
+            info["meta_source"] = "official-ips.txt (access-pack 产物)"
+            info["meta_err"] = ""
+        else:
+            # 回退原行为：顶 api IP 现场拉 meta
+            api_ips, _, _ = doh_resolve("api.github.com")
+            api_ip = None
+            for a in api_ips:
+                st, _ = probe_https("api.github.com", ip=a, path="/rate_limit", timeout=8)
+                if st.isdigit() and st[0] in "23":
+                    api_ip = a
+                    break
+            meta, merr = fetch_meta(api_ip)
+            info["meta_err"] = merr or werr
+            segs = (meta.get("web") or []) if meta else []
+            info["meta_source"] = "api.github.com/meta (现场)" if meta else "api.github.com/meta (现场, 失败)"
+        info["meta_web_blocks"] = len([c for c in segs if ":" not in c])
+        sampled = sample_cidrs(segs)
+        info["meta_web_sampled"] = sampled
+        for ip in sampled:
+            add(ip)
     return info
 
 
 # ── 编排 ──────────────────────────────────────────────────────────────────
 
-def probe(repo_url="https://github.com/cli/cli"):
+def probe(repo_url="https://github.com/cli/cli", whitelist_file=None):
     r = {"git_direct": None, "proxy": None, "doh": None, "cidr": None,
          "system_proxy": None, "ok": False, "prefix": "", "notes": []}
 
@@ -404,12 +410,12 @@ def probe(repo_url="https://github.com/cli/cli"):
 
     # 3) DoH + 同段邻居 + meta 采样：系统 DNS 可能被污染
     #    候选全部运行时发现，不写死、不跨会话缓存；顺序仅为发现顺序、非优先级。
-    info = discover_candidates()
+    info = discover_candidates(whitelist_file=whitelist_file)
     r["candidates"] = info["candidates"]
     r["doh"] = {"host": "github.com", "ips": info["gh_doh"],
                 "endpoint": info["gh_doh_endpoint"],
                 "err": "" if info["gh_doh"] else "DoH 全部端点失败"}
-    r["cidr"] = {"source": "api.github.com/meta",
+    r["cidr"] = {"source": info.get("meta_source") or "api.github.com/meta",
                  "web_blocks": info["meta_web_blocks"],
                  "sampled": info["meta_web_sampled"], "err": info["meta_err"]}
     if not info["candidates"]:
@@ -433,6 +439,8 @@ def main(argv=None):
     ap.add_argument("--repo", default="https://github.com/cli/cli",
                     help="用哪个仓库做 git 探测（默认 GitHub 官方仓库，只读）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
+    ap.add_argument("--whitelist", type=Path, default=None,
+                    help="access-pack 产物 official-ips.txt：用现成官方段采样，省一次实时 fetch_meta")
     ap.add_argument("--candidates", action="store_true",
                     help="只输出运行时发现的候选 IP（每行一个），不探测、不推送")
     ap.add_argument("--resolve", metavar="HOST",
@@ -453,7 +461,7 @@ def main(argv=None):
             print(ip)
         return 0
 
-    r = probe(args.repo)
+    r = probe(args.repo, whitelist_file=args.whitelist)
     if args.json:
         print(json.dumps(r, ensure_ascii=False, indent=2))
     else:

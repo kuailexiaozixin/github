@@ -65,8 +65,9 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
     ├── SKILL.md                         # 技能入口（本文件由它第4节指针引用）
     ├── scripts/
     │   ├── generate_hosts.py            # 生成脚本（纯标准库，零依赖，无本机路径）
+    │   ├── _net_common.py               # DoH/meta 公共原语（probe/repair/generate 共用，消除重复）
     │   ├── domains.json                 # 域名分组策略
-    │   └── .meta_cache.json             # meta 缓存（网络失败兜底，随仓库提交）
+    │   └── .meta_cache.json             # meta 缓存（网络失败兜底，随仓库提交；脚本默认指向它）
     ├── references/
     │   ├── access-pack.md               # 本文件：设计方案
     │   └── ...                          # 其它既有参考文档
@@ -108,7 +109,23 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 - **触发**：每 4 小时 + 手动 `workflow_dispatch` + 脚本改动 push。anycast 轮换快，4 小时刷新保鲜。
 - **订阅**：SwitchHosts 订阅 `hosts` / `hosts_single` raw 链接；两文件用 `# >>> github-hosts-begin >>> / # <<< ...end <<<` 标记包裹，便于整体识别与一键移除。其它文件为按需取用的资料包。
 
-## 八、验证记录（分两层，边界诚实）
+## 八、产物如何融入本地工作流（按问题定位，即用即取）
+
+云端产物有双重身份：**对外供订阅**（第六节）＋ **本地技能启动时的权威基线**。local 与云端跑同一份 `generate_hosts.py`、同一套 `_net_common.py` 原语，行为一致、结果一致（确定性派生文件由 meta 决定，逐字相同）。遇到下列问题时，按此流程取用对应产物，不必现场重算：
+
+1. **SSH 连 GitHub 怕中间人**（尤其 22 端口被干扰改走 443 时）→ 用 `output/known_hosts`：核对或写入 `~/.ssh/known_hosts` 的 GitHub 主机公钥，来源 `api.github.com/meta` 官方，可与 `ssh-fingerprints.txt` 交叉核对。这是纯增益，与「动态发现 IP」无关，不改连接判据。
+
+2. **probe 发现候选 IP 想用官方段校验、又想少拉一次 meta** → 给 `github-push/scripts/probe_github_net.py` 传 `--whitelist output/official-ips.txt`：脚本用产物里现成的 720 个官方段采样，跳过现场 `fetch_meta` 这一次往返；不带该参数则回退原行为（现场拉 meta），两者候选发现逻辑一致。产物是定时刷新的快照，比现场多一次网络拉取更省时也够新。
+
+3. **下载源码/镜像站取回内容要验签** → 用 `output/commit-signing-key.asc` 导入后 `git verify-commit <sha>` / `git log --show-signature`，呼应「镜像取回必须验」的红线。
+
+4. **配防火墙/Clash/Surge 白名单或分流规则** → `output/official-ips.txt`（分类官方段）、`output/official-domains.txt`（含 copilot/actions 的 Azure 依赖域）；`official-ips-actions.txt` 是数千条 Actions runners 段，单独取用避免污染主清单。
+
+5. **要 hosts 加速/订阅** → 才用 `output/hosts`、`hosts_single`。注意立场：本地技能主线（[access.md](./access.md)）坚持「动态发现优于静态 hosts 列表」，因为静态列表会过期；这两文件定位是**外部订阅分发**，本地即时连接仍走 `probe_github_net.py` 当场 DoH + 同段邻居 + meta 采样。两条路线一脉相承、不矛盾：一个面向发布、一个面向即时。
+
+> 统一入口：`scripts/generate_hosts.py` 本地默认 `--cache scripts/.meta_cache.json`，网络受限（如本机 GitHub API 403 rate limit）时自动用缓存兜底并打印过时告警，开箱即跑；云端 workflow 显式传同一路径并把刷新后的缓存提交回仓库。
+
+## 九、验证记录（分两层，边界诚实）
 
 **A. 云端网络行为**（webfetch 云端出口实测，见第二节表格）：meta 与三家国内 DoH 均可读、返回官方段内 IP——证明「IP 发现」环节在云端成立，不依赖本机。
 
@@ -124,13 +141,13 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 
 **诚实边界**：我没有在真实 GitHub runner 上触发过这个 workflow（无目标仓库可推）；A 层证明云端网络可达，B 层证明脚本逻辑正确，两者结合覆盖端到端关键链路，但「完整 workflow 在官方 runner 上跑一遍」尚未执行——这是唯一未实测的环节。
 
-## 九、局限
+## 十、局限与边界
 
 1. **官方 runner 在海外**：本方案用国内 DoH + 收敛度**逼近**国内视角；真正国内实测需换国内 self-hosted runner（`runs-on: [self-hosted, domestic]`）并加 `--rank-by-latency --verify-overseas`，脚本无需改动。
 2. **IP 会翻转**：只在生成时刻有效，4 小时刷新即为此，勿当永久真理。
 3. **收敛度是近似信号**：是「大概率可用」的统计判断，不保证对每个运营商最优。
 4. **meta 及时性**：拉取失败且无缓存时脚本主动 fail（无白名单产出不安全），不降级。
 
-## 十、与本地 `github` 技能的关系
+## 十一、与本地 `github` 技能的关系
 
 本地技能 `references/access.md` 立场是「动态发现优于静态 hosts 列表」——用 `probe_github_net.py` 当场 DoH + 同段邻居 + meta 采样发现 IP。本方案是这条哲学在「云端定时发布」场景的落地：静态列表会过期，就用最接近国内视角的数据源 + 动态白名单 + 高频刷新把缺陷压到最低。两者一脉相承；第六节的派生资料正是 `access.md` 所需权威数据的自动化供给。

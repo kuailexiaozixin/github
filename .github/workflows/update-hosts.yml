@@ -42,7 +42,7 @@ jobs:
       # 纯标准库，无需 pip install。setup-python 仅为固定版本、保证可复现。
 
       - name: Syntax check
-        run: python -m py_compile skills/github/scripts/generate_hosts.py
+        run: python -m py_compile skills/github/scripts/generate_hosts.py skills/github/scripts/_net_common.py
 
       - name: Generate access pack
         # 不传 --meta-file：云端现拉 api.github.com/meta 与国内 DoH。

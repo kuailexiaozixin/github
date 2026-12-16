@@ -37,11 +37,17 @@ except ImportError:  # 非 Windows 环境直接报错退出
     print("仅支持 Windows（依赖注册表与 WinINET/WinHTTP）")
     sys.exit(5)
 
+# 公共网络原语：DoH 与 probe/generate 共用一份，消除重复。
+# 脚本位于 <root>/github-access/scripts/，公共模块在 <root>/scripts/。
+_COMMON_DIR = Path(__file__).resolve().parents[2] / "scripts"
+if str(_COMMON_DIR) not in sys.path:
+    sys.path.insert(0, str(_COMMON_DIR))
+import _net_common as net
+
 GITHUB_HOSTS = ("github.com", "api.github.com", "raw.githubusercontent.com",
                 "objects.githubusercontent.com", "codeload.github.com")
 COMMON_PROXY_PORTS = (7897, 7890, 7896, 1080, 10808, 10809, 8080, 8888)  # 扫描候选，非优先级
-DOH_ENDPOINTS = ("https://223.5.5.5/resolve", "https://1.12.12.12/resolve",
-                 "https://dns.alidns.com/resolve")
+DOH_ENDPOINTS = net.DOMESTIC_DOH_ENDPOINTS  # 来自公共模块，值不变
 PUBLIC_DNS = ("223.5.5.5", "119.29.29.29")
 INET_KEY = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 HOSTS_PATH = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "drivers" / "etc" / "hosts"
@@ -52,18 +58,12 @@ ACTIONS = ("repoint-proxy", "enable-proxy", "disable-proxy", "clear-pac",
            "flushdns", "set-dns", "clean-hosts", "reset-winhttp")
 NEEDS_ADMIN = ("set-dns", "clean-hosts", "reset-winhttp")
 NEEDS_PORT = ("repoint-proxy", "enable-proxy")
-CURL = shutil.which("curl") or "curl"
+CURL = net.curl_path()
 
 
 def _run(cmd, timeout):
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout)
-        return p.returncode == 0, (p.stdout or ""), (p.stderr or "")
-    except subprocess.TimeoutExpired:
-        return False, "", "timeout after %ss" % timeout
-    except FileNotFoundError as e:
-        return False, "", "not found: %s" % e
+    """委托公共实现，返回 (ok, stdout, stderr)。"""
+    return net.run_cmd(cmd, timeout)
 
 
 def powershell_exe():
@@ -193,20 +193,8 @@ def resolve_system(host):
 
 
 def doh_resolve(host, timeout=8):
-    for ep in DOH_ENDPOINTS:
-        ok, out, _ = _run([CURL, "-s", "--connect-timeout", "4", "--max-time", str(timeout),
-                           "-H", "accept: application/dns-json",
-                           "%s?name=%s&type=A" % (ep, host)], timeout + 3)
-        if not ok or not out.strip():
-            continue
-        try:
-            d = json.loads(out)
-            ips = [a["data"] for a in d.get("Answer", []) if a.get("type") == 1]
-            if ips:
-                return ips, ep, ""
-        except Exception:
-            continue
-    return [], "", "所有 DoH 端点都失败"
+    """委托公共实现，返回 (ips, endpoint, err)。错误文案保持原样。"""
+    return net.doh_resolve(host, DOH_ENDPOINTS, timeout, err="所有 DoH 端点都失败")
 
 
 def tcp443(ip, timeout=4):
