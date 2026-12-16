@@ -200,6 +200,40 @@ gh attestation verify 目标文件 --repo <owner>/<repo>         # 再验证明�
 
 **TLS 后端替换（受限/沙箱环境专用）**：若报错是 `schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS`（安全包中没有可用的凭证）——典型于沙箱/受限运行环境把系统证书存储对该进程隔离了，直连与挂代理（CONNECT 隧道其实已建立）都会失败。这时把 git 的 TLS 后端从默认 schannel 换成 openssl 并显式喂 CA bundle，命令与边界见 `references/access.md` 第五节末。此招只救 `git`；`gh` 是 Go 二进制自带 TLS + 系统根证书，通常不受此隔离影响，仍按第 5 步挂代理走通。
 
+## 6.5 慢、不稳、跑不动：性能诊断与提速
+
+「能连通」不等于「跑得动、跑得快」。卡住时先按层定位瓶颈，再对症选型，最后才调参数——不要一上来就换线路或加并发。
+
+**第一步 · 分层计时定位瓶颈**：依次测 DNS → TCP → TLS → TTFB → git 层，每层单独计时，找出耗时/失败发生在哪一层：
+
+```bash
+# DNS：系统解析 vs 国内 DoH 对比，差很大或系统返回异常段＝解析被污染
+nslookup github.com 223.5.5.5
+# TLS：看卡在 TCP 还是 TLS——ClientHello 后无响应＝TLS 握手被切断，换 DNS/hosts 无效
+curl -v -m 15 https://github.com 2>&1 | grep -E 'Trying|Connected|Client Hello|SSL'
+# git 层：比 clone 轻，只拉引用；这条过而 clone 卡＝流量/大文件问题，这条不过＝代理没套到 git
+git ls-remote https://github.com/git/git HEAD
+```
+
+判读：系统 DNS 明显慢于 DoH → 解析层问题；TCP 通、TLS 失败 → 连接层干扰（hosts/DNS 救不了，需代理）；ls-remote 过而 clone 卡 → 数据卷/断点问题。判据细节与按 host 的慢点分布见 `../references/access.md` 的「性能分层诊断」小节。
+
+**第二步 · 按场景选克隆方式**（此时若连通性已解决，慢多半是数据卷）：
+
+| 场景 | 方式 |
+|---|---|
+| CI/部署，用完即弃、只要最新代码 | `--depth 1`（最快；注意后续 fetch 更贵，GitHub 不推荐开发长期使用）|
+| 开发者长期用、要完整历史 | `--filter=blob:none`（blobless，官方推荐；checkout/blame 首次触发补拉）|
+| 只看/改少数目录 | `--filter=blob:none --sparse` + `sparse-checkout set` |
+| 超大仓长期维护 | `scalar clone` 或 `git maintenance register`（后台维护 + commit-graph + MIDX + prefetch）|
+
+不要默认全量；也不要把 `--depth 1` 当通用加速——它牺牲历史、且 shallow fetch 在服务端更贵。方式选择的取舍与官方数据见 `../references/access.md` 的「克隆方式选型」小节。
+
+**第三步 · 并行化与后台维护**（大仓/多端点才值得，按本机实测定线程数，勿全局照搬）：`fetch.parallel`、`checkout.workers`、`pack.threads` 默认多为 1，设 0 或 `<1` 让 git 用逻辑核数；长期仓库用 `git maintenance register` 把 commit-graph/repack/prefetch 转后台。命令与边界见 `../references/access.md` 的「并行化与后台维护」小节。
+
+**第四步 · 大文件下载加速**：release/源码包这类单流被限速的，用 aria2 多连接分段（`aria2c -x 8 -s 8 -k 1M`）或 curl `Range` 分段；下载后必须按第 5 步做哈希/attestation 校验（分段只加速、不改变内容可信性）。前提：服务端支持 `Accept-Ranges`，且先确认连接数上限、避免触发限流。命令模板见 `../references/access.md` 的「大文件分段下载」小节。
+
+**出口**：瓶颈定位到具体层，并选用了匹配场景的方式；提速后复测同一命令确认耗时下降，而不是只凭感觉。
+
 ## 7 浏览器打不开 GitHub（系统配置层，已下沉）
 
 诊断与修复 WinINET 系统代理、系统 DNS/hosts 钉死、WinHTTP 的完整流程（含 `repair_github_net.py` 诊断脚本、8 个 `--apply` 动作、备份回滚与退出码表）在 `references/network-repair.md`。入口：浏览器打不开但 git/gh 可能通、或§6 升到顶仍不通；只改系统配置层，不碰 git/gh 自身配置。改系统配置前必须向用户确认并说明回滚方式。

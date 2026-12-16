@@ -199,17 +199,30 @@ STABLE_PREFIXES = ("140.82.", "185.199.", "192.30.", "20.205.", "20.27.", "20.20
 
 def score(ip: str, conv: int, total: int, nets: list[ipaddress.IPv4Network],
           rank_by_latency: bool, ms: float) -> tuple:
+    """排序判据（实测表明收敛度≠链路速度，故不再以 conv 为第一主判据）。
+
+    优先级：
+      0) rank_by_latency 开启（国内 self-hosted runner）→ 实测延迟为第一判据；
+         此时 ms<0（探测失败/未测）的 IP 沉底，避免不健康 IP 排前。
+      1) meta 官方明确列出的 /32 活跃入口（exact）——比"多家 DoH 碰巧返回"权威；
+         实测收敛度最高的 IP 反而可能 TLS 握手最慢，不能当主判据。
+      2) 稳定前缀 → 收敛度 → 收敛占比。
+    """
     try:
         a = ipaddress.ip_address(ip)
         exact = any(a in n and n.prefixlen == 32 for n in nets)
     except ValueError:
         exact = False
+    # 延迟判据：只有开了 rank_by_latency 且测到有效 ms 才参与，且不健康的沉底
+    latency = (-ms if (rank_by_latency and ms >= 0) else 0)
+    latency_health = (1 if ms >= 0 else 0) if rank_by_latency else 0
     return (
-        conv,                                    # 国内 DoH 收敛度：主判据
-        1 if exact else 0,                       # meta 明确列出的 /32 入口
+        latency_health,                          # 开了延迟排序时，测到的优先于没测到的
+        latency,                                 # 延迟越小越靠前（仅 rank_by_latency）
+        1 if exact else 0,                       # 默认主判据：meta 官方 /32 活跃入口
         1 if ip.startswith(STABLE_PREFIXES) else 0,
+        conv,                                    # 收敛度降为次级（仅作同档稳定性加权）
         conv / max(total, 1),
-        (-ms if (rank_by_latency and ms >= 0) else 0),
     )
 
 
@@ -360,7 +373,8 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
     lines = [BLOCK_BEGIN,
              f"# 国内视角 GitHub hosts · {now} (UTC+8)",
              "# 数据源：国内递归 DoH 多源 + api.github.com/meta 官方段白名单",
-             "# 排序按国内DoH收敛度，非海外延迟；订阅 hosts_single 为单IP版", ""]
+             "# 排序优先 meta 官方 /32 活跃入口，收敛度次之；实测收敛≠速度",
+             "# 国内 self-hosted runner 可加 --rank-by-latency 改用实测延迟；订阅 hosts_single 为单IP版", ""]
     for group in cfg["groups"]:
         # 跳过空组：整组无任何 IP 时不输出空标题行，避免误导订阅者
         group_rows = [f"{ip:<28}{host}"

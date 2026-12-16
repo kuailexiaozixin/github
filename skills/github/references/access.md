@@ -278,6 +278,63 @@ Windows 侧坑：
 - 中文路径在 Git Bash 里 `ls` 可能显示转义（`\350\264\272...`），改用 Python `pathlib` 或 PowerShell 核对真实文件名。
 
 
+## 六、性能与稳定性：判据与取舍
+
+连通性解决之后，慢与不稳是另一组问题。本节是 `github-access/SKILL.md` §6.5 的判据来源；只讲方法与取舍，不写易变的实测读数（具体数值随网络、仓库、机器变化，须当场重测）。
+
+### 性能分层诊断（§6.5 第一步）
+
+一次 GitHub 操作是若干独立耗时叠加，必须先定位瓶颈层再对症下药：
+
+| 层 | 测法 | 慢/失败说明 |
+|---|---|---|
+| DNS | 系统解析与国内 DoH 对比 | 系统明显慢于 DoH、或返回异常段＝解析被污染 |
+| TCP | 到目标 IP:443 建连计时（多次取中位数）| 超时＝端口/路由层阻断 |
+| TLS | 握手计时 + 证书有效性 | TCP 通而 TLS 失败＝连接层干扰，hosts/DNS 无效 |
+| TTFB | 发请求到首字节 | 握手快但首字节慢＝链路被限速/掐断 |
+| git 层 | `git ls-remote` | 比 clone 轻；它过而 clone 卡＝流量/大文件问题 |
+
+两条纪律：**判据用会实际使用的那个客户端测**（curl 通不代表 git 通，两者 DNS/连接栈不同）；**多次取中位数**，单次样本会被丢包或后台流量带偏。另一个实测结论：**DoH 收敛度不等于链路速度**——多家 DoH 都返回的 IP 未必最快，所以本技能云端产物的排序已改为「meta 官方 `/32` 活跃入口优先、收敛度次之；开 `--rank-by-latency` 时以实测延迟为第一判据」。hosts/顶 IP 只解决解析层，穿不过 TLS 层干扰和跨境丢包；后者只能靠合规代理或减小传输量。
+
+### 克隆方式选型（§6.5 第二步）
+
+GitHub 官方数据研究（不同仓库形态）与 git 文档给出的取舍：
+
+| 方式 | 下载内容 | 适用 | 代价 |
+|---|---|---|---|
+| 全量 `clone` | 全部提交/树/blob | 小仓、改动分散、要跑全量测试 | 大仓最慢、最易中断 |
+| `--depth 1` | 最新提交快照 | CI/部署，用完即弃 | GitHub 明确不推荐开发长期用；shallow fetch 服务端更贵 |
+| `--filter=blob:none` | 全历史提交+树，blob 按需 | 开发者长期用（官方首选）| checkout/blame 首次触发补拉 |
+| `--filter=tree:0` | 只要提交，树/blob 按需 | 要历史的一次性构建 | 后续 reset 需补大量树 |
+| `--sparse` + blobless | 只落少量目录 | 大仓只看/改局部 | 需配 filter 才真省流量 |
+| `scalar clone` | partial + sparse + 后台维护 | 超大仓长期维护 | 目录结构变为 `src/` 下 |
+
+原则：**传输减量优先于调参数**；`--depth 1` 不是通用加速，按场景选；比较方式时看完整工作流（初始传输 + checkout + 后续 fetch），不是只看首次 clone 时间。
+
+### 并行化与后台维护（§6.5 第三步）
+
+git 多数并行开关默认保守，大仓/多端点才值得开，且按本机实测定核数、不全局照搬：
+
+```bash
+git -c fetch.parallel=0 -c submodule.fetchJobs=0 clone ...   # 0/小于1=用逻辑核数；多 remote/submodule 并行
+git -c checkout.workers=0 checkout ...                      # 并行写工作区，SSD+多核受益；机械盘/少核可能更慢
+git -c pack.threads=0 repack ...                            # pack 生成多线程，0=自动
+scalar register                                            # 大仓：commit-graph/MIDX/prefetch/incremental-repack 转后台
+```
+
+后台维护（commit-graph 加速 log、MIDX 加速多 pack 查找、prefetch 预取对象让前台 fetch 更快）的价值在大仓才显现；本技能不预设具体线程数，现场测。
+
+### 大文件分段下载（§6.5 第四步）
+
+单连接被跨境限速时，多连接分段可提升吞吐；只用于公开产物，且必须校验：
+
+```bash
+aria2c -x 8 -s 8 -k 1M -c <url>                            # 每 host 8 连接、最小 1M 分片、可续传
+# 或 curl Range 分段后合并：先 curl -sI 确认 Accept-Ranges: bytes，再按 --range 分块、合并、核对大小
+```
+
+前提与红线：服务端要支持 `Accept-Ranges`；连接数从小起（遇 429 降回来），别把分段当默认；下载后按主线第 5 步做哈希/`gh attestation verify` 校验——分段只改变搬运方式，不改变内容可信性。curl 新版本也在引入自动分段（`--split`），但版本尚新，不依赖它。
+
 ## 相关
 
 - 主线流程：`../github-access/SKILL.md`

@@ -1,6 +1,6 @@
 ---
 name: github
-description: "GitHub 全场景技能（统一入口，含 12 个子技能）。覆盖国内网络下访问与克隆、推送与认证、仓库运维主线、分支库（fork）的建与跟、Projects 看板、Codespaces 云端环境、开源项目搜索筛选、agent 技能管理、gh 自身的登录配置与扩展、浏览器打不开 GitHub 时的系统代理/DNS/hosts 诊断与修复。触发关键词：访问 GitHub、克隆仓库、git clone 慢/失败、下载 GitHub 文件、GitHub 网络不通、push/推送、git push 失败、多IP推送、GitHub 认证、gh auth、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、合并 PR、CI 失败、发布 release、上传产物、安全告警、Dependabot、ruleset、fork、分支库、上游同步、gh repo sync、看板、Project 排期、codespace、云端开发环境、搜开源项目、开源项目推荐、github搜索、/github-search、gh skill、技能管理、技能市场、安装技能、浏览器打不开 GitHub、无法访问 GitHub 网站、恢复浏览器访问、修复访问、gh 报错、gh 命令失败、unknown JSON field、gh 报错诊断、GitHub Actions、workflow 文件、写 workflow、CI 配置、yml 工作流、reusable workflow、composite action、pull_request_target、CodeQL、GitHub Pages、静态站点、发布源、deploy-pages、自定义域名、CNAME、域名接管。"
+description: "GitHub 全场景技能（统一入口，含 12 个子技能）。覆盖国内网络下访问与克隆、推送与认证、仓库运维主线、分支库（fork）的建与跟、Projects 看板、Codespaces 云端环境、开源项目搜索筛选、agent 技能管理、gh 自身的登录配置与扩展、浏览器打不开 GitHub 时的系统代理/DNS/hosts 诊断与修复。触发关键词：访问 GitHub、克隆仓库、git clone 慢/失败、克隆慢/提速/性能诊断/跑不动/不稳、下载 GitHub 文件、GitHub 网络不通、push/推送、git push 失败、多IP推送、GitHub 认证、gh auth、gh 命令、GitHub 维护、处理 issue、分诊、管理 PR、合并 PR、CI 失败、发布 release、上传产物、安全告警、Dependabot、ruleset、fork、分支库、上游同步、gh repo sync、看板、Project 排期、codespace、云端开发环境、搜开源项目、开源项目推荐、github搜索、/github-search、gh skill、技能管理、技能市场、安装技能、浏览器打不开 GitHub、无法访问 GitHub 网站、恢复浏览器访问、修复访问、gh 报错、gh 命令失败、unknown JSON field、gh 报错诊断、GitHub Actions、workflow 文件、写 workflow、CI 配置、yml 工作流、reusable workflow、composite action、pull_request_target、CodeQL、GitHub Pages、静态站点、发布源、deploy-pages、自定义域名、CNAME、域名接管。"
 ---
 
 # GitHub 全场景技能
@@ -13,7 +13,7 @@ description: "GitHub 全场景技能（统一入口，含 12 个子技能）。�
 
 | 要做什么 | 子技能 |
 |---|---|
-| 拿代码/仓库/文件、访问慢或失败、修"浏览器打不开 GitHub" | `github-access/SKILL.md` |
+| 拿代码/仓库/文件、克隆/下载慢或中断、跑不动/不稳、修"浏览器打不开 GitHub" | `github-access/SKILL.md`（性能诊断与提速见其 §6.5）|
 | 交代码（push、打 tag、核对远端收到） | `github-push/SKILL.md` |
 | 管已有仓库（issue、PR、CI、release、设置、安全告警） | `github-ops/SKILL.md` |
 | 在别人仓库上长期改动（建 fork、跟上游） | `github-fork/SKILL.md` |
