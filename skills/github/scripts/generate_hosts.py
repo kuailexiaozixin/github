@@ -72,8 +72,13 @@ def http_get(url: str, headers: dict[str, str] | None = None, timeout: int = 20)
 # ── 1. meta：唯一权威数据源 ──────────────────────────────────────────────
 
 def load_meta(url: str = META_URL, cache: Path | None = None,
-              meta_file: Path | None = None, retries: int = 3) -> dict[str, Any]:
-    """拉 meta；云端默认走网络，失败用缓存。meta_file 仅供本机离线验证。"""
+              meta_file: Path | None = None, retries: int = 3,
+              max_cache_age_days: float = 7.0) -> dict[str, Any]:
+    """拉 meta；云端默认走网络，失败用缓存。meta_file 仅供本机离线验证。
+
+    max_cache_age_days：缓存兜底的最大年龄（天）。超时则拒绝兜底——过时的官方
+    段白名单会误杀新 IP / 放行废段，比“跑不出来”更危险。0 表示禁用阈值。
+    """
     if meta_file is not None:
         data = json.loads(meta_file.read_text(encoding="utf-8"))
         log(f"[meta] 从 --meta-file 读取（离线验证模式）：{meta_file}")
@@ -95,6 +100,11 @@ def load_meta(url: str = META_URL, cache: Path | None = None,
         age_h = (time.time() - cache.stat().st_mtime) / 3600
         made = datetime.fromtimestamp(cache.stat().st_mtime,
                                       timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+        if max_cache_age_days > 0 and age_h > max_cache_age_days * 24:
+            raise RuntimeError(
+                f"缓存 {cache} 生成于 {made}（约 {age_h/24:.1f} 天前），超过 "
+                f"{max_cache_age_days} 天阈值，拒绝兜底：过时白名单不安全。请联网更新，"
+                f"或用 --meta-file 指定最新 meta，或 --max-cache-age-days 0 显式放宽")
         log(f"[warn] 离线缓存仅应急：meta 网络拉取失败，改用 {cache}")
         log(f"[warn] 缓存生成于 {made}（约 {age_h:.1f} 小时前）；官方段会变动，结果可能过时")
         return _check_meta(json.loads(cache.read_text(encoding="utf-8")))
@@ -274,9 +284,10 @@ def write_meta_derivatives(meta: dict[str, Any], out: Path) -> list[str]:
 
 def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
              verify_overseas: bool, rank_by_latency: bool, cache: Path | None,
-             meta_file: Path | None) -> dict[str, Any]:
+             meta_file: Path | None, max_cache_age_days: float = 7.0) -> dict[str, Any]:
     cfg = json.loads(domains_file.read_text(encoding="utf-8"))
-    meta = load_meta(cache=cache, meta_file=meta_file)
+    meta = load_meta(cache=cache, meta_file=meta_file,
+                     max_cache_age_days=max_cache_age_days)
     endpoints = list(DOMESTIC_DOH) + ([] if no_overseas else list(OVERSEAS_DOH))
     now = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
 
@@ -315,12 +326,21 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
                 reverse=True,
             )
             chosen = ranked[:max_ips]
+            reuse = ""
+            # codeload 等：自身 DoH 结果被白名单全剔除时，复用已验证同源 host 的 IP
+            # （codeload 与 github.com 共享前端，证书 *.github.com，实测可服务）
+            if not chosen and group.get("reuse_ips_from"):
+                src = group["reuse_ips_from"]
+                chosen = list(all_map.get(src, []))[:max_ips]
+                if chosen:
+                    reuse = src
+                    log(f"  [reuse] {host} 无白名单内 IP，复用 {src} 的 {len(chosen)} 枚")
             all_map[host] = chosen
             if chosen:
                 single_map[host] = chosen[0]
             g_rows.append({"host": host, "doh_sources_ok": ok_src,
                            "resolved": dict(counter), "dropped_by_whitelist": dropped,
-                           "chosen": chosen, "overseas_probes": probes})
+                           "chosen": chosen, "reused_from": reuse, "overseas_probes": probes})
         report["hosts"][group["name"]] = g_rows
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -329,10 +349,14 @@ def generate(domains_file: Path, out_dir: Path, max_ips: int, no_overseas: bool,
              "# 数据源：国内递归 DoH 多源 + api.github.com/meta 官方段白名单",
              "# 排序按国内DoH收敛度，非海外延迟；订阅 hosts_single 为单IP版", ""]
     for group in cfg["groups"]:
+        # 跳过空组：整组无任何 IP 时不输出空标题行，避免误导订阅者
+        group_rows = [f"{ip:<28}{host}"
+                      for host in group["hosts"]
+                      for ip in all_map.get(host, [])]
+        if not group_rows:
+            continue
         lines.append(f"# ---- {group['name']} ----")
-        for host in group["hosts"]:
-            for ip in all_map.get(host, []):
-                lines.append(f"{ip:<28}{host}")
+        lines.extend(group_rows)
         lines.append("")
     lines.append(BLOCK_END)
     (out_dir / "hosts").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -369,13 +393,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cache", type=Path, default=HERE / ".meta_cache.json",
                     help="meta 缓存（默认技能自带 .meta_cache.json，网络失败自动兜底；传空字符串禁用）")
     ap.add_argument("--meta-file", type=Path, default=None, help="离线meta(仅本机验证用)")
+    ap.add_argument("--max-cache-age-days", type=float, default=7.0,
+                    help="缓存兜底最大年龄(天)，超时拒绝兜底；0 禁用阈值")
     args = ap.parse_args(argv)
     # 传空字符串时 Path('') == Path('.') 是目录，视为禁用缓存
     if args.cache is not None and str(args.cache) in ("", ".") :
         args.cache = None
     try:
         generate(args.domains, args.out_dir, args.max_ips, args.no_overseas,
-                 args.verify_overseas, args.rank_by_latency, args.cache, args.meta_file)
+                 args.verify_overseas, args.rank_by_latency, args.cache, args.meta_file,
+                 args.max_cache_age_days)
         return 0
     except Exception as e:
         log(f"[fatal] {type(e).__name__}: {e}")

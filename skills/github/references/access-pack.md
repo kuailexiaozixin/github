@@ -121,9 +121,9 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 
 4. **配防火墙/Clash/Surge 白名单或分流规则** → `output/official-ips.txt`（分类官方段）、`output/official-domains.txt`（含 copilot/actions 的 Azure 依赖域）；`official-ips-actions.txt` 是数千条 Actions runners 段，单独取用避免污染主清单。
 
-5. **要 hosts 加速/订阅** → 才用 `output/hosts`、`hosts_single`。注意立场：本地技能主线（[access.md](./access.md)）坚持「动态发现优于静态 hosts 列表」，因为静态列表会过期；这两文件定位是**外部订阅分发**，本地即时连接仍走 `probe_github_net.py` 当场 DoH + 同段邻居 + meta 采样。两条路线一脉相承、不矛盾：一个面向发布、一个面向即时。
+5. **要 hosts 加速/订阅** → 才用 `output/hosts`、`hosts_single`。注意立场：本地技能主线（[access.md](./access.md)）坚持「动态发现优于静态 hosts 列表」，因为静态列表会过期；这两文件定位是**外部订阅分发**，本地即时连接仍走 `probe_github_net.py` 当场 DoH + 同段邻居 + meta 采样。两条路线一脉相承、不矛盾：一个面向发布、一个面向即时。多 IP 版 `hosts` 是首选；`hosts_single` 把每个域名压到单一 IP，对 raw/assets 这类 Fastly 段域名可能因链路瞬时波动而超时，资源下载优先用多 IP 版。
 
-> 统一入口：`scripts/generate_hosts.py` 本地默认 `--cache scripts/.meta_cache.json`，网络受限（如本机 GitHub API 403 rate limit）时自动用缓存兜底并打印过时告警，开箱即跑；云端 workflow 显式传同一路径并把刷新后的缓存提交回仓库。
+> 统一入口：`scripts/generate_hosts.py` 本地默认 `--cache scripts/.meta_cache.json`，网络受限（如本机 GitHub API 403 rate limit）时自动用缓存兜底并打印过时告警，开箱即跑；缓存超过 `--max-cache-age-days`（默认 7 天）则**拒绝兜底**并提示联网更新（过时白名单会误杀新 IP，比跑不出来更危险），传 0 可显式放宽。云端 workflow 显式传同一路径并把刷新后的缓存提交回仓库。域名自身解析不到白名单内 IP 时（如 codeload），按 `domains.json` 的 `reuse_ips_from` 复用已验证同源 IP；整组无 IP 时不输出空标题行。
 
 ## 九、验证记录（分两层，边界诚实）
 
@@ -139,14 +139,16 @@ runner 在海外，方案要成立，必须先证明两件事在云端可达—�
 | 派生产物 | 7 个文件全非空；known_hosts 含官方 ed25519/rsa/ecdsa 三密钥 |
 | workflow Validate 关卡 | 用全量产出复跑，全部断言通过 |
 
-**诚实边界**：我没有在真实 GitHub runner 上触发过这个 workflow（无目标仓库可推）；A 层证明云端网络可达，B 层证明脚本逻辑正确，两者结合覆盖端到端关键链路，但「完整 workflow 在官方 runner 上跑一遍」尚未执行——这是唯一未实测的环节。
+**C. 真实云端 runner**（推送后自动触发）：v1.1.0/v1.2.0 推送后 GitHub Actions 均自动触发并 `completed/success`，产出由 `github-actions[bot]` 提交回 main——完整 workflow 在官方 runner 上端到端跑通，A/B/C 三层合起来覆盖全链路。
 
 ## 十、局限与边界
 
 1. **官方 runner 在海外**：本方案用国内 DoH + 收敛度**逼近**国内视角；真正国内实测需换国内 self-hosted runner（`runs-on: [self-hosted, domestic]`）并加 `--rank-by-latency --verify-overseas`，脚本无需改动。
 2. **IP 会翻转**：只在生成时刻有效，4 小时刷新即为此，勿当永久真理。
 3. **收敛度是近似信号**：是「大概率可用」的统计判断，不保证对每个运营商最优。
-4. **meta 及时性**：拉取失败且无缓存时脚本主动 fail（无白名单产出不安全），不降级。
+4. **meta 及时性**：拉取失败且无缓存、或缓存超过阈值时脚本主动 fail（无白名单/过时白名单产出不安全），不降级。
+5. **gist.github.com 的 SNI 阻断**：本机实测该域名 SNI 在握手阶段被重置（换任何官方 IP 都一样），属 hosts 无法解决的连接层阻断；此时需代理，不要误判为清单失效。
+6. **codeload 复用**：codeload.github.com 常与 github.com 共享前端；其自身 DoH 结果被官方段剔除时，按 `domains.json` 的 `reuse_ips_from` 复用 github.com 已验证 IP（证书含 `*.github.com`，实测可服务），避免产出空组。
 
 ## 十一、与本地 `github` 技能的关系
 

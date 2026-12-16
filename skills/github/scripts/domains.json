@@ -34,6 +34,7 @@
       "probe_path": "/cli/cli/tar.gz/refs/heads/trunk",
       "strict": false,
       "allow_status": [200, 301, 302, 404],
+      "reuse_ips_from": "github.com",
       "hosts": [
         "codeload.github.com"
       ]
