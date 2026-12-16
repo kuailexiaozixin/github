@@ -90,9 +90,17 @@ jobs:
           rate=covered/total if total else 0
           print(f"覆盖率 {covered}/{total}={rate:.0%}")
           assert rate>=0.8, f"覆盖率过低 {rate:.0%}"
-          # 5) 单IP版行数 == 覆盖域名数
+          # 5) 单IP版行数 == 覆盖域名数 - 排除进单IP版的域名（exclude_from_single 契约）
           srows=[l for l in single.splitlines() if l and not l.startswith("#")]
-          assert len(srows)==covered
+          cfg=json.loads(Path("skills/github/scripts/domains.json").read_text(encoding="utf-8"))
+          excluded=set(cfg.get("exclude_from_single", []))
+          covered_single=sum(1 for v in report["hosts"].values() for r in v
+                             if r["chosen"] and r["host"] not in excluded)
+          assert len(srows)==covered_single, f"单IP行数{len(srows)} != 排除后覆盖{covered_single}"
+          # 5b) 被排除域名在单IP版无数据行、文件头有说明
+          for host in excluded:
+              assert all(host not in l for l in srows), f"{host} 不应出现在单IP版"
+          assert "排除" in single, "单IP版缺排除说明注释"
           print("Validate 通过")
           PY
 
