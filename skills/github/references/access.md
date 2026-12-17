@@ -119,6 +119,14 @@ GET /repos/{owner}/{repo}/releases/latest               # 注意：这是 JSON �
 
 未登录 60 次/小时、带 token 5000 次/小时；批量遍历 blob 很容易吃满配额，先用 `X-RateLimit-Remaining` 响应头看余量（`gh api -i <端点>` 就能看到）。
 
+**批量操作前先自检余量（动作前置，不是事后分诊）**：凡是要连发多个 API 请求的脚本/流程（遍历 releases、逐个 asset 取 metadata、逐目录拉树），**动手前先 `GET /rate_limit` 看 core 桶余量**——该端点本身不占 core 额度：
+
+```bash
+gh api rate_limit --jq '.rate'          # limit/remaining/reset(epoch 秒)/used
+```
+
+判据：`remaining` 明显小于接下来要发的请求数时，先补凭证再跑——**匿名桶只有 60 次/小时，几个脚本各查一轮 release 列表就能吃满**（实测：一次正常调试把匿名配额耗尽，后续所有 API 请求 `403 rate limit exceeded`，而下载通道仍正常，看起来像"下载坏了"其实是 API 限流）。补 token 的顺位：环境变量 `GH_TOKEN`/`GITHUB_TOKEN` → `gh auth token`（gh CLI 已登录时免交互取到，升到 5000 次/小时）。`gh api` 已登录时会自动用凭证；裸 `curl`/`urllib` 必须显式带 `Authorization: Bearer <token>`，否则全程匿名。
+
 ### 端点选择器：按需求定端点，别混用
 
 同一件事有多个端点，选错的典型代价是拿到一堆元数据却以为拿到了正文（如把 `releases/latest` 当二进制），或把 JSON 端点当纯文本解析出一堆尖括号报错。按需求直接选：

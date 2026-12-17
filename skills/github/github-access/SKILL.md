@@ -26,6 +26,8 @@ description: "GitHub 访问与克隆子技能——国内网络下把代码取�
 | 要发布产物（exe/zip/deb） | `gh release download` | 浏览器手点、curl 猜直链 |
 | 要某次 CI 构建的输出 | `gh run download <run-id>` | 从 release 里找（可能没上传） |
 
+**「别猜直链」具体在禁什么**：release 资产的正确 URL 只能从 API 拿——`GET /repos/{owner}/{repo}/releases`（按 `published_at` 取最新，`/releases/latest` 对 prerelease-only 仓库会 404）读 `assets[].browser_download_url`，它形如 `https://github.com/<owner>/<repo>/releases/download/<tag>/<资产名>`。**不要手拼这个 URL**：资产名会随构建版本变（`nanobot-0.5.4-setup.exe` → `nanobot-0.5.5-setup.exe`），拼错文件名拿到的是 GitHub 404 页而非文件；也不要把 API 的 `assets[].url`（`api.github.com/.../assets/<id>`）当下载链接用——那是元数据端点，返回 JSON。直链拿到后过第三方代理（如 `gh-proxy.com`）时，也只代理 `browser_download_url` 原样，api 域不吃。
+
 取内容的成本梯度：**免克隆读 < 稀疏+精准克隆 < 全量克隆**。判需求时除"要不要本地跑"外，还要问一句"要整个仓库还是只要某几个目录、要不要钉到某个版本"——大仓库或只需部分目录时，先走第 4 步免克隆读或第 3 步稀疏克隆，不要默认整仓。
 
 **出口**：确定了一类，进第 2 步。判不出来就问用户"要本地跑还是只看、要全部还是部分目录、要不要钉版本"，这是三条不同的通道成本。

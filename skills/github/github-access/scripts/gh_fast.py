@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 import re
 import socket
 import ssl
@@ -57,6 +58,39 @@ def log(msg: str) -> None:
 
 
 # ── 算法层 1：延迟择优选路 ─────────────────────────────────────────────────
+
+# ── 凭证层：token 兜底（私有仓库 HEAD/GET 会 403） ──────────────────────────
+_TOKEN_CACHE: str | None = None   # ""=探测过无 token；有值=有；None=未探测
+
+
+def _token() -> str | None:
+    """GH_TOKEN / GITHUB_TOKEN 环境变量 → `gh auth token` 兜底。
+    探测一次缓存；拿不到返回 None（匿名，API 60 次/小时）。"""
+    global _TOKEN_CACHE
+    if _TOKEN_CACHE is None:
+        tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if not tok:
+            try:
+                out = subprocess.run(["gh", "auth", "token"], capture_output=True,
+                                     text=True, timeout=10, check=False)
+                if out.returncode == 0 and out.stdout.strip():
+                    tok = out.stdout.strip()
+            except Exception:  # noqa: BLE001 - 没装 gh / 未登录 → 匿名降级
+                tok = ""
+        _TOKEN_CACHE = tok or ""
+    return _TOKEN_CACHE or None
+
+
+def _api_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """探测类请求头：UA + 有 token 时带 Bearer（私有仓库必需，
+    API 限额 60/小时 → 5000/小时）。下载段数据不带 token。"""
+    h = {"User-Agent": UA}
+    if _token():
+        h["Authorization"] = f"Bearer {_token()}"
+    if extra:
+        h.update(extra)
+    return h
+
 
 def doh_ips(host: str, rounds: int = 3) -> list[str]:
     """多源 DoH 多次查询，汇总去重候选 A 记录。运行时发现，不写死。"""
@@ -151,9 +185,10 @@ def resolve_asset(url: str) -> tuple[str, str, int, bool]:
     objects.githubusercontent.com —— HEAD 必须跟进重定向，否则 size=0、
     Accept-Ranges 未知，分段并行退化成单连接。HEAD 失败时回退 GET 探测
     （只读首字节 + Content-Range 拿总大小），仍失败则 size=0 由下载层兜底。
+    探测带 token（私有仓库 HEAD 匿名会 403）；段数据下载不带 token。
     """
     def _probe(method: str) -> tuple[str, int, bool]:
-        req = urllib.request.Request(url, method=method, headers={"User-Agent": UA})
+        req = urllib.request.Request(url, method=method, headers=_api_headers())
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 final = r.geturl()
