@@ -83,7 +83,8 @@ nslookup github.com     # 一并记录当日 DNS 结果，判断是不是解析�
 | 方案 | 用法与风险（稳定判据） |
 |---|---|
 | 本地代理 | 端口由本机代理客户端决定（Clash/v2ray/系统代理各不相同）且随时会改；先读系统代理配置（`probe_github_oneclick.py` 的 `system_proxy()`）再扫端口，用 `curl -x http://127.0.0.1:<端口> -sI https://github.com` 验证 |
-| `ghfast.top` 前缀 | `https://ghfast.top/<完整 GitHub URL>`，用于 release 直链与 raw 文件；只取公开产物，取回后必须验证 |
+| `ghfast.top` 前缀 | `https://ghfast.top/<完整 GitHub URL>`，用于 release 直链与 raw 文件；只取公开产物，取回后必须验证。**注意：此通道会失效（实测 2026-12-17 该前缀对 release 资产返回 0 字节），用它前先小样探活，失效即弃** |
+| `gh-proxy.com` 前缀 | `https://gh-proxy.com/<完整 GitHub URL>`（吃 `github.com`/`objects.githubusercontent.com` 形式，不吃 `api.github.com` 资产端点）；**本机实测最快通道**（2026-12-15 约 1.2 MB/s、2026-12-17 约 5 MB/s 下完 68.7MB release 资产），release 产物下载首选；取回必验（大小/MZ/哈希） |
 | 其他第三方前缀站 | 不列入推荐：实测出现过域名失效、超时、502 乃至广告/博彩跳转。确需使用时由用户自己填可信前缀，先取公开小样验证（大小/哈希/内容），不要把任何前缀当稳定设施 |
 **代理不是全有全无：git 可能被一条全局配置单独带着走。** 三类进程读三种不同的配置源，误判几乎都出在这里。**但「本机是否真有这条配置」必须当场查**（`git config --global --get http.proxy`），不要把任何一次读数当默认值。
 

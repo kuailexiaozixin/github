@@ -146,15 +146,32 @@ def _try_hosts(host: str, rounds: int = 2) -> list[str | None]:
 
 def resolve_asset(url: str) -> tuple[str, str, int, bool]:
     """跟随重定向拿真实下载 URL，返回 (host, path, size, accept_ranges)。
-    优先用 gh 凭证（release 资产常需 token 才能拿 HEAD）。"""
-    try:
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            final = r.geturl()
-            size = int(r.headers.get("Content-Length", 0))
-            ranges = "bytes" in r.headers.get("Accept-Ranges", "").lower()
-    except Exception:
-        final, size, ranges = url, 0, False
+
+    release 资产（如 github.com/.../releases/download/...）会 302 到
+    objects.githubusercontent.com —— HEAD 必须跟进重定向，否则 size=0、
+    Accept-Ranges 未知，分段并行退化成单连接。HEAD 失败时回退 GET 探测
+    （只读首字节 + Content-Range 拿总大小），仍失败则 size=0 由下载层兜底。
+    """
+    def _probe(method: str) -> tuple[str, int, bool]:
+        req = urllib.request.Request(url, method=method, headers={"User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                final = r.geturl()
+                cl = r.headers.get("Content-Length")
+                if cl:
+                    size = int(cl)
+                else:
+                    cr = r.headers.get("Content-Range") or ""
+                    m = re.search(r"/(\d+)", cr)
+                    size = int(m.group(1)) if m else 0
+                ranges = "bytes" in r.headers.get("Accept-Ranges", "").lower()
+                return final, size, ranges
+        except Exception:
+            return url, 0, False
+
+    final, size, ranges = _probe("HEAD")
+    if not size:  # HEAD 没拿到大小（部分 CDN 不给 Content-Length）→ GET 探测
+        final, size, ranges = _probe("GET")
     u = urlsplit(final)
     return u.hostname or "", u.path + ("?" + u.query if u.query else ""), size, ranges
 
