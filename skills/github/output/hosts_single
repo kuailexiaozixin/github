@@ -1,14 +1,14 @@
 # >>> github-hosts-begin (auto generated) >>>
-# 单IP版 · 2026-12-17T23:03:01+08:00 (UTC+8)
+# 单IP版 · 2026-12-18T04:33:09+08:00 (UTC+8)
 # 每域名单枚 IP，无冗余；下列域名已排除，请用多IP版 hosts 或代理：gist.github.com
 
-140.82.113.3                github.com
-185.199.110.153             github.io
+140.82.112.4                github.com
+185.199.109.153             github.io
 185.199.109.153             githubstatus.com
-140.82.113.17               github.community
-20.205.243.168              api.github.com
-140.82.113.14               uploads.github.com
-140.82.112.9                codeload.github.com
+140.82.112.17               github.community
+140.82.114.5                api.github.com
+20.205.243.161              uploads.github.com
+140.82.112.10               codeload.github.com
 185.199.111.133             raw.githubusercontent.com
 185.199.111.133             raw.github.com
 185.199.111.215             github.githubassets.com
