@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19T04:29:37+08:00",
+  "generated_at": "2026-12-19T13:02:45+08:00",
   "runner_note": "候选由国内DoH+meta官方段生成，与runner位置无关；存活验证(若开)为海外视角仅供参考",
   "doh_endpoints": [
     "https://dns.alidns.com/resolve",
@@ -21,14 +21,16 @@
         "host": "github.com",
         "doh_sources_ok": 3,
         "resolved": {
-          "140.82.121.4": 1,
-          "40.121.125.192": 2
+          "4.149.173.80": 1,
+          "172.194.155.208": 1,
+          "140.82.113.3": 1
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
-          "140.82.121.4",
-          "40.121.125.192"
+          "140.82.113.3",
+          "4.149.173.80",
+          "172.194.155.208"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -37,17 +39,17 @@
         "host": "github.io",
         "doh_sources_ok": 3,
         "resolved": {
+          "185.199.108.153": 3,
           "185.199.109.153": 3,
           "185.199.110.153": 3,
-          "185.199.108.153": 3,
           "185.199.111.153": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
+          "185.199.108.153",
           "185.199.109.153",
-          "185.199.110.153",
-          "185.199.108.153"
+          "185.199.110.153"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -72,33 +74,33 @@
         "host": "gist.github.com",
         "doh_sources_ok": 3,
         "resolved": {
-          "140.82.121.3": 1,
-          "140.82.114.4": 2
+          "4.149.173.80": 1,
+          "48.202.10.80": 2
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
-          "140.82.114.4",
-          "140.82.121.3"
+          "48.202.10.80",
+          "4.149.173.80"
         ],
         "reused_from": "",
         "overseas_probes": {}
       },
       {
         "host": "githubstatus.com",
-        "doh_sources_ok": 3,
+        "doh_sources_ok": 2,
         "resolved": {
-          "185.199.109.153": 3,
-          "185.199.110.153": 3,
-          "185.199.108.153": 3,
-          "185.199.111.153": 3
+          "185.199.108.153": 2,
+          "185.199.109.153": 2,
+          "185.199.110.153": 2,
+          "185.199.111.153": 2
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
+          "185.199.108.153",
           "185.199.109.153",
-          "185.199.110.153",
-          "185.199.108.153"
+          "185.199.110.153"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -108,12 +110,12 @@
         "doh_sources_ok": 3,
         "resolved": {
           "140.82.114.17": 1,
-          "140.82.112.18": 2
+          "140.82.113.18": 2
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
-          "140.82.112.18",
+          "140.82.113.18",
           "140.82.114.17"
         ],
         "reused_from": "",
@@ -125,16 +127,14 @@
         "host": "api.github.com",
         "doh_sources_ok": 3,
         "resolved": {
-          "140.82.121.5": 1,
-          "48.202.248.39": 1,
+          "20.29.134.17": 2,
           "20.205.243.168": 1
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
           "20.205.243.168",
-          "48.202.248.39",
-          "140.82.121.5"
+          "20.29.134.17"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -143,14 +143,12 @@
         "host": "uploads.github.com",
         "doh_sources_ok": 3,
         "resolved": {
-          "140.82.121.13": 1,
-          "140.82.113.14": 2
+          "20.29.134.22": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
-          "140.82.113.14",
-          "140.82.121.13"
+          "20.29.134.22"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -159,18 +157,20 @@
     "codeload": [
       {
         "host": "codeload.github.com",
-        "doh_sources_ok": 2,
+        "doh_sources_ok": 3,
         "resolved": {
-          "140.82.121.9": 1,
-          "140.82.114.10": 1
+          "20.29.134.24": 3
         },
-        "dropped_by_whitelist": {},
+        "dropped_by_whitelist": {
+          "20.29.134.24": 3
+        },
         "dropped_by_http": {},
         "chosen": [
-          "140.82.121.9",
-          "140.82.114.10"
+          "140.82.113.3",
+          "4.149.173.80",
+          "172.194.155.208"
         ],
-        "reused_from": "",
+        "reused_from": "github.com",
         "overseas_probes": {}
       }
     ],
@@ -181,86 +181,8 @@
         "resolved": {
           "185.199.108.133": 3,
           "185.199.109.133": 3,
-          "185.199.111.133": 3,
-          "185.199.110.133": 3
-        },
-        "dropped_by_whitelist": {},
-        "dropped_by_http": {},
-        "chosen": [
-          "185.199.108.133",
-          "185.199.109.133",
-          "185.199.111.133"
-        ],
-        "reused_from": "",
-        "overseas_probes": {}
-      },
-      {
-        "host": "raw.github.com",
-        "doh_sources_ok": 3,
-        "resolved": {
-          "185.199.108.133": 3,
-          "185.199.109.133": 3,
-          "185.199.111.133": 3,
-          "185.199.110.133": 3
-        },
-        "dropped_by_whitelist": {},
-        "dropped_by_http": {},
-        "chosen": [
-          "185.199.108.133",
-          "185.199.109.133",
-          "185.199.111.133"
-        ],
-        "reused_from": "",
-        "overseas_probes": {}
-      }
-    ],
-    "assets": [
-      {
-        "host": "github.githubassets.com",
-        "doh_sources_ok": 3,
-        "resolved": {
-          "185.199.108.215": 3,
-          "185.199.110.215": 3,
-          "185.199.111.215": 3,
-          "185.199.109.215": 3
-        },
-        "dropped_by_whitelist": {},
-        "dropped_by_http": {},
-        "chosen": [
-          "185.199.108.215",
-          "185.199.110.215",
-          "185.199.111.215"
-        ],
-        "reused_from": "",
-        "overseas_probes": {}
-      },
-      {
-        "host": "avatars.githubusercontent.com",
-        "doh_sources_ok": 3,
-        "resolved": {
-          "185.199.108.133": 3,
-          "185.199.109.133": 3,
-          "185.199.111.133": 3,
-          "185.199.110.133": 3
-        },
-        "dropped_by_whitelist": {},
-        "dropped_by_http": {},
-        "chosen": [
-          "185.199.108.133",
-          "185.199.109.133",
-          "185.199.111.133"
-        ],
-        "reused_from": "",
-        "overseas_probes": {}
-      },
-      {
-        "host": "avatars0.githubusercontent.com",
-        "doh_sources_ok": 2,
-        "resolved": {
-          "185.199.108.133": 2,
-          "185.199.109.133": 2,
-          "185.199.110.133": 2,
-          "185.199.111.133": 2
+          "185.199.110.133": 3,
+          "185.199.111.133": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
@@ -273,20 +195,98 @@
         "overseas_probes": {}
       },
       {
-        "host": "avatars1.githubusercontent.com",
+        "host": "raw.github.com",
         "doh_sources_ok": 3,
         "resolved": {
           "185.199.108.133": 3,
           "185.199.109.133": 3,
-          "185.199.111.133": 3,
-          "185.199.110.133": 3
+          "185.199.110.133": 3,
+          "185.199.111.133": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
           "185.199.108.133",
           "185.199.109.133",
-          "185.199.111.133"
+          "185.199.110.133"
+        ],
+        "reused_from": "",
+        "overseas_probes": {}
+      }
+    ],
+    "assets": [
+      {
+        "host": "github.githubassets.com",
+        "doh_sources_ok": 3,
+        "resolved": {
+          "185.199.109.215": 3,
+          "185.199.111.215": 3,
+          "185.199.108.215": 3,
+          "185.199.110.215": 3
+        },
+        "dropped_by_whitelist": {},
+        "dropped_by_http": {},
+        "chosen": [
+          "185.199.109.215",
+          "185.199.111.215",
+          "185.199.108.215"
+        ],
+        "reused_from": "",
+        "overseas_probes": {}
+      },
+      {
+        "host": "avatars.githubusercontent.com",
+        "doh_sources_ok": 3,
+        "resolved": {
+          "185.199.108.133": 3,
+          "185.199.109.133": 3,
+          "185.199.110.133": 3,
+          "185.199.111.133": 3
+        },
+        "dropped_by_whitelist": {},
+        "dropped_by_http": {},
+        "chosen": [
+          "185.199.108.133",
+          "185.199.109.133",
+          "185.199.110.133"
+        ],
+        "reused_from": "",
+        "overseas_probes": {}
+      },
+      {
+        "host": "avatars0.githubusercontent.com",
+        "doh_sources_ok": 3,
+        "resolved": {
+          "185.199.111.133": 3,
+          "185.199.109.133": 3,
+          "185.199.110.133": 3,
+          "185.199.108.133": 3
+        },
+        "dropped_by_whitelist": {},
+        "dropped_by_http": {},
+        "chosen": [
+          "185.199.111.133",
+          "185.199.109.133",
+          "185.199.110.133"
+        ],
+        "reused_from": "",
+        "overseas_probes": {}
+      },
+      {
+        "host": "avatars1.githubusercontent.com",
+        "doh_sources_ok": 3,
+        "resolved": {
+          "185.199.108.133": 3,
+          "185.199.109.133": 3,
+          "185.199.110.133": 3,
+          "185.199.111.133": 3
+        },
+        "dropped_by_whitelist": {},
+        "dropped_by_http": {},
+        "chosen": [
+          "185.199.108.133",
+          "185.199.109.133",
+          "185.199.110.133"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -352,36 +352,36 @@
         "host": "avatars5.githubusercontent.com",
         "doh_sources_ok": 3,
         "resolved": {
-          "185.199.108.133": 3,
-          "185.199.109.133": 3,
           "185.199.111.133": 3,
-          "185.199.110.133": 3
+          "185.199.109.133": 3,
+          "185.199.110.133": 3,
+          "185.199.108.133": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
-          "185.199.108.133",
+          "185.199.111.133",
           "185.199.109.133",
-          "185.199.111.133"
+          "185.199.110.133"
         ],
         "reused_from": "",
         "overseas_probes": {}
       },
       {
         "host": "camo.githubusercontent.com",
-        "doh_sources_ok": 3,
+        "doh_sources_ok": 2,
         "resolved": {
-          "185.199.108.133": 3,
-          "185.199.109.133": 3,
-          "185.199.111.133": 3,
-          "185.199.110.133": 3
+          "185.199.108.133": 2,
+          "185.199.109.133": 2,
+          "185.199.110.133": 2,
+          "185.199.111.133": 2
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
           "185.199.108.133",
           "185.199.109.133",
-          "185.199.111.133"
+          "185.199.110.133"
         ],
         "reused_from": "",
         "overseas_probes": {}
@@ -411,27 +411,27 @@
         "resolved": {
           "185.199.108.133": 3,
           "185.199.109.133": 3,
-          "185.199.111.133": 3,
-          "185.199.110.133": 3
+          "185.199.110.133": 3,
+          "185.199.111.133": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
         "chosen": [
           "185.199.108.133",
           "185.199.109.133",
-          "185.199.111.133"
+          "185.199.110.133"
         ],
         "reused_from": "",
         "overseas_probes": {}
       },
       {
         "host": "media.githubusercontent.com",
-        "doh_sources_ok": 2,
+        "doh_sources_ok": 3,
         "resolved": {
-          "185.199.108.133": 2,
-          "185.199.109.133": 2,
-          "185.199.110.133": 2,
-          "185.199.111.133": 2
+          "185.199.108.133": 3,
+          "185.199.109.133": 3,
+          "185.199.110.133": 3,
+          "185.199.111.133": 3
         },
         "dropped_by_whitelist": {},
         "dropped_by_http": {},
