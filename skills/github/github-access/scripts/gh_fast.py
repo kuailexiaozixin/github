@@ -261,9 +261,11 @@ class _SlowRoute(Exception):
 
 
 def _fetch_seg_stream(routes: list[Route], s: int, e: int, seg_file: Path,
-                      dead: set[Route], timeout: float) -> str:
+                      dead: set[Route], timeout: float, start: int = 0) -> str:
     """下载一段：分片落盘 append（断点不丢）；读循环内测速，低速主动断连换线；
-    故障线路拉黑。返回 'ok' / 'no_range' / 'fail'。"""
+    故障线路拉黑。start 是该分片的起始线路偏移——多分片各从不同线路起跑，
+    避免全压第一条、把多条线路的带宽叠加起来（失败/慢仍按轮转顺序换下一条）。
+    返回 'ok' / 'no_range' / 'fail'。"""
     target = e - s + 1
     size_on_disk = seg_file.stat().st_size if seg_file.exists() else 0
     if size_on_disk > target:        # 版本变化/污染 → 作废重下
@@ -272,7 +274,9 @@ def _fetch_seg_stream(routes: list[Route], s: int, e: int, seg_file: Path,
     done = size_on_disk
     if done >= target:
         return "ok"
-    for rt in routes:
+    # 从 start 起轮转线路：第 i 个分片优先用第 i 条线路，天然摊开到多线路叠加带宽。
+    order = routes[start % len(routes):] + routes[:start % len(routes)] if routes else routes
+    for rt in order:
         if rt in dead:
             continue
         scheme, host, port, path, ip = rt
@@ -411,7 +415,9 @@ def download(url: str, out: Path | None, jobs: int, min_segment: int, timeout: f
 
         def work(i: int) -> None:
             s, e = bounds[i]
-            statuses[i] = _fetch_seg_stream(routes, s, e, parts[i], dead, timeout)
+            # 起始线路按分片序号轮转：多线路并行时各占一条，带宽叠加；单线路时退化为同一条。
+            statuses[i] = _fetch_seg_stream(routes, s, e, parts[i], dead, timeout,
+                                            start=i % len(routes) if routes else 0)
 
         with ThreadPoolExecutor(max_workers=n) as ex:
             list(ex.map(work, range(n)))
@@ -427,7 +433,7 @@ def download(url: str, out: Path | None, jobs: int, min_segment: int, timeout: f
             return {"ok": False, "error": f"分段下载失败: {statuses}",
                     "strategy": f"{n}段并行", "dead_routes": len(dead)}
         else:
-            strategy = f"{n}段并行"
+            strategy = f"{n}段并行/{min(n, len(routes))}线路分摊" if len(routes) > 1 else f"{n}段并行"
 
     data = b"".join(p.read_bytes() for p in parts)
     if not data:
