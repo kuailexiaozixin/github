@@ -234,7 +234,7 @@ git ls-remote https://github.com/git/git HEAD
 
 **第四步 · 大文件下载加速**：release/源码包这类单流被限速的，用 aria2 多连接分段（`aria2c -x 8 -s 8 -k 1M`）或 curl `Range` 分段；下载后必须按第 5 步做哈希/attestation 校验（分段只加速、不改变内容可信性）。前提：服务端支持 `Accept-Ranges`，且先确认连接数上限、避免触发限流。命令模板见 `../references/access.md` 的「大文件分段下载」小节。
 
-**一键工具**：上面第一、二、三步的「延迟择优选 IP + 顶 IP 减量克隆 / 分段下载」已封装成本机脚本 `scripts/gh_fast.py`（纯标准库、跨平台）。`probe` 列出候选 IP 按实测 TLS 延迟排序、`download <url> -j 4` 分段并行下载（自动择路+换 IP 重试+size/sha256 校验）、`clone <owner/repo> --mode blobless` 顶最快 IP 减量克隆（顶 IP 用 `curloptResolve` 而非 `insteadOf`，否则 SNI 证书校验失败）。工具把所有 IP 运行时发现、不写死；顶 IP 只绕 DNS，有系统代理时须先去掉 `http.proxy=`。小文件分段反而更慢（握手开销），只在单流被限速的大文件上用。
+**一键工具**：上面第一、二、三步的「延迟择优选 IP + 顶 IP 减量克隆 / 分段下载」已封装成本机脚本 `scripts/gh_fast.py`（纯标准库、跨平台）。`probe` 列出候选 IP 按实测 TLS 延迟排序、`download <url> -j 4` 分段并行下载、`clone <owner/repo> --mode blobless` 顶最快 IP 减量克隆（顶 IP 用 `curloptResolve` 而非 `insteadOf`，否则 SNI 证书校验失败）。`download` 还支持：分片落盘续传（中断不丢已下字节）、读循环内测速、慢线路主动断连换线、故障线路拉黑、`--mirror` 多镜像线路池、`--speed-rank` 先实测各线路吞吐再排序、`--sha256` 校验。工具把所有 IP/线路运行时发现、不写死；顶 IP 只绕 DNS，有系统代理时须先去掉 `http.proxy=`。小文件分段反而更慢（握手开销），只在单流被限速的大文件上用。上述机制的判据与取舍见 `../references/access.md` 的「大文件分段下载」小节。
 
 **出口**：瓶颈定位到具体层，并选用了匹配场景的方式；提速后复测同一命令确认耗时下降，而不是只凭感觉。
 

@@ -2,12 +2,13 @@
 # -*- coding: utf-8 -*-
 """gh_fast.py — 本机 GitHub 提速工具：延迟择优选路 + 分段并行下载 + 减量克隆。
 
-设计依据（本机实测 + 官方/社区多源调研，详见 docs/references/access.md §6）：
+设计依据（本机实测 + 官方/社区多源调研，详见 references/access.md §6）：
   1) 连通性≠速度：多源 DoH 返回的候选 IP，实测 TLS 握手延迟可差数倍，
      「按实测延迟择优」比「收敛度」或「系统默认解析」更能提速 —— 核心算法。
   2) 跨境链路抖动大：任何单次 GET 都可能在 TLS 成功后超时，故所有网络操作
      都带重试 + 超时换 IP + 降级，不假设"连上就一定下得动"。
-  3) 下载慢多在单连接被限速：支持 HTTP Range 分段并行下载（服务器需 Accept-Ranges），
+  3) 下载慢多在单连接被限速：HTTP Range 分段并行，分片落盘 append、断点不丢，
+     读循环内测速，慢通路主动断连换线，故障线路拉黑；可选多镜像线路池与实测测速排序。
      拼接后按 size / 可选 sha256 校验，失败不影响源站。
   4) 克隆慢多在数据卷：按场景选 blobless/shallow/sparse 减量 + 并行 checkout。
 
@@ -15,10 +16,12 @@
 纯标准库、跨平台、零第三方依赖。所有 IP 运行时发现、不写死、不跨会话缓存。
 
 用法：
-  python gh_fast.py probe --host github.com                # 选路：列出候选IP按TLS延迟排序
-  python gh_fast.py download <url> [-o out.zip] [-j 4]      # 分段并行下载（自动处理release重定向域）
-  python gh_fast.py clone <owner/repo> [--mode blobless]    # 减量克隆（顶最快IP+并行参数）
-  python gh_fast.py --json ...                               # 机器可读输出
+  python gh_fast.py probe --host github.com                # 选路：候选 IP 按 TLS 延迟排序
+  python gh_fast.py download <url> [-o out.zip] [-j 4]      # 分段并行下载（断点续传+换线）
+  python gh_fast.py download <url> --mirror <前缀> ...      # 多镜像线路池（慢的换、故障的拉黑）
+  python gh_fast.py download <url> --speed-rank             # 先实测各线路吞吐再排序
+  python gh_fast.py clone <owner/repo> [--mode blobless]    # 减量克隆（顶最快 IP + 并行参数）
+  python gh_fast.py --json ...                              # 机器可读输出
 """
 from __future__ import annotations
 
@@ -49,23 +52,24 @@ DOH_ENDPOINTS = (
 )
 UA = "Mozilla/5.0 (compatible; gh-fast/1.0)"
 DOH_HEADERS = {"User-Agent": UA, "accept": "application/dns-json"}
-# release 资产重定向到的域，系统 DNS 常污染但未进常规 hosts —— 择路时同样用 DoH 发现
 RELEASE_ASSET_HOSTS = ("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+
+# 线路级失败：这条通路自身不可用（限流/故障/鉴权），换下一条并拉黑，不在死线路上重试
+DEAD_CODES = {403, 404, 408, 410, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+# 读循环测速阈值：连续低速视为该通路被限速，主动断连、从断点换线（保守值，避免误杀）
+SLOW_RATE_FLOOR = 60_000      # B/s
+SLOW_CHECK_AFTER = 2.0        # 秒
 
 
 def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-# ── 算法层 1：延迟择优选路 ─────────────────────────────────────────────────
-
-# ── 凭证层：token 兜底（私有仓库 HEAD/GET 会 403） ──────────────────────────
-_TOKEN_CACHE: str | None = None   # ""=探测过无 token；有值=有；None=未探测
+# ── 凭证层 ────────────────────────────────────────────────────────────────
+_TOKEN_CACHE: str | None = None
 
 
 def _token() -> str | None:
-    """GH_TOKEN / GITHUB_TOKEN 环境变量 → `gh auth token` 兜底。
-    探测一次缓存；拿不到返回 None（匿名，API 60 次/小时）。"""
     global _TOKEN_CACHE
     if _TOKEN_CACHE is None:
         tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -75,15 +79,13 @@ def _token() -> str | None:
                                      text=True, timeout=10, check=False)
                 if out.returncode == 0 and out.stdout.strip():
                     tok = out.stdout.strip()
-            except Exception:  # noqa: BLE001 - 没装 gh / 未登录 → 匿名降级
+            except Exception:
                 tok = ""
         _TOKEN_CACHE = tok or ""
     return _TOKEN_CACHE or None
 
 
 def _api_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """探测类请求头：UA + 有 token 时带 Bearer（私有仓库必需，
-    API 限额 60/小时 → 5000/小时）。下载段数据不带 token。"""
     h = {"User-Agent": UA}
     if _token():
         h["Authorization"] = f"Bearer {_token()}"
@@ -92,8 +94,8 @@ def _api_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
     return h
 
 
+# ── 算法层 1：延迟择优选路 ────────────────────────────────────────────────
 def doh_ips(host: str, rounds: int = 3) -> list[str]:
-    """多源 DoH 多次查询，汇总去重候选 A 记录。运行时发现，不写死。"""
     ips: set[str] = set()
     for _ in range(rounds):
         for ep in DOH_ENDPOINTS:
@@ -111,7 +113,6 @@ def doh_ips(host: str, rounds: int = 3) -> list[str]:
 
 
 def tls_ms(ip: str, host: str, rounds: int = 3, timeout: float = 5.0) -> float | None:
-    """对 候选IP:SNI=host 做 TCP+TLS 握手计时，多次取中位数（抗抖动）。"""
     samples: list[float] = []
     for _ in range(rounds):
         t0 = time.perf_counter()
@@ -125,7 +126,6 @@ def tls_ms(ip: str, host: str, rounds: int = 3, timeout: float = 5.0) -> float |
 
 
 def rank_ips(host: str, rounds: int = 3, workers: int = 8) -> list[dict[str, Any]]:
-    """核心选路算法：DoH 候选 → 并发 TLS 计时 → 中位数升序。失败/未测沉底。"""
     ips = doh_ips(host, rounds=rounds)
     if not ips:
         return []
@@ -148,45 +148,39 @@ def best_ip(host: str, rounds: int = 3) -> str | None:
     return ranked[0]["ip"] if ranked and ranked[0]["tls_ms"] is not None else None
 
 
-# ── 网络层：顶 IP 的 HTTP 连接与请求 ───────────────────────────────────────
-
-def _conn(ip: str | None, host: str, timeout: float) -> http.client.HTTPSConnection:
-    ctx = ssl.create_default_context()
-    # 正常构造 HTTPSConnection（保证内部状态完整），顶层顶 IP 时替换其 socket。
-    # 顶 IP：跳过 DNS 直连该 IP；顶层(None)：走系统解析。SNI 始终是真实域名。
-    h = http.client.HTTPSConnection(ip or host, port=443, timeout=timeout, context=ctx)
-    if ip:
-        raw = socket.create_connection((ip, 443), timeout=timeout)
-        h.sock = ctx.wrap_socket(raw, server_hostname=host)
-    return h
-
-
-def _request(ip: str | None, host: str, path: str, headers: dict[str, str] | None,
-             timeout: float) -> tuple[http.client.HTTPResponse, http.client.HTTPSConnection]:
-    h = _conn(ip, host, timeout)
-    hdr = {"Host": host, "User-Agent": UA, "Connection": "close", **(headers or {})}
-    h.request("GET", path, headers=hdr)
-    return h.getresponse(), h
-
-
 def _try_hosts(host: str, rounds: int = 2) -> list[str | None]:
-    """返回尝试顺序：最快顶IP、次快顶IP、...、None(系统解析兜底)。"""
     ranked = rank_ips(host, rounds=rounds)
     ips = [r["ip"] for r in ranked if r["tls_ms"] is not None]
     return ips[:3] + [None]
 
 
-# ── 算法层 2：分段并行下载 ─────────────────────────────────────────────────
+# ── 网络层：连接构造（顶 IP 保 SNI；http 镜像前缀站直连）─────────────────
+def _url_parts(url: str) -> tuple[str, str, int, str]:
+    u = urlsplit(url)
+    scheme = u.scheme
+    host = u.hostname or ""
+    port = u.port or (443 if scheme == "https" else 80)
+    path = u.path + ("?" + u.query if u.query else "")
+    return scheme, host, port, path
 
+
+def _open_conn(scheme: str, host: str, port: int, ip: str | None, timeout: float):
+    """ip=None 走系统解析；https 顶 IP 用独立 socket + SNI=真实域名（保证书校验）。"""
+    if scheme == "https":
+        ctx = ssl.create_default_context()
+        if ip:
+            h = http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
+            raw = socket.create_connection((ip, port), timeout=timeout)
+            h.sock = ctx.wrap_socket(raw, server_hostname=host)
+            return h
+        return http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
+    # http 镜像前缀站：顶 IP 时用 ip 建连、Host 头保留真实域名
+    c = http.client.HTTPConnection(ip or host, port, timeout=timeout)
+    return c
+
+
+# ── 探测：size / Accept-Ranges（用会实际用的客户端）──────────────────────
 def resolve_asset(url: str) -> tuple[str, str, int, bool]:
-    """跟随重定向拿真实下载 URL，返回 (host, path, size, accept_ranges)。
-
-    release 资产（如 github.com/.../releases/download/...）会 302 到
-    objects.githubusercontent.com —— HEAD 必须跟进重定向，否则 size=0、
-    Accept-Ranges 未知，分段并行退化成单连接。HEAD 失败时回退 GET 探测
-    （只读首字节 + Content-Range 拿总大小），仍失败则 size=0 由下载层兜底。
-    探测带 token（私有仓库 HEAD 匿名会 403）；段数据下载不带 token。
-    """
     def _probe(method: str) -> tuple[str, int, bool]:
         req = urllib.request.Request(url, method=method, headers=_api_headers())
         try:
@@ -205,107 +199,269 @@ def resolve_asset(url: str) -> tuple[str, str, int, bool]:
             return url, 0, False
 
     final, size, ranges = _probe("HEAD")
-    if not size:  # HEAD 没拿到大小（部分 CDN 不给 Content-Length）→ GET 探测
+    if not size:
         final, size, ranges = _probe("GET")
     u = urlsplit(final)
     return u.hostname or "", u.path + ("?" + u.query if u.query else ""), size, ranges
 
 
-def _range_get(ip: str | None, host: str, path: str, start: int, end: int,
-               timeout: float, retries: int = 2) -> bytes:
-    """下载一个字节区间，失败重试并换 IP。"""
-    last: Exception | None = None
-    for attempt in range(retries + 1):
+# ── 线路池 ────────────────────────────────────────────────────────────────
+Route = tuple[str, str, int, str, str | None]   # scheme, host, port, path, ip
+
+
+def _build_routes(url: str, mirrors: list[str], rounds: int) -> list[Route]:
+    routes: list[Route] = []
+    for u in [url, *mirrors]:
+        scheme, host, port, path = _url_parts(u)
+        if not scheme or not host:
+            continue
+        if scheme == "https" and host.endswith("github.com"):
+            for ip in _try_hosts(host, rounds=rounds):   # github 域名：展开为多个顶 IP 通路
+                routes.append((scheme, host, port, path, ip))
+        else:
+            routes.append((scheme, host, port, path, None))   # 镜像前缀站：直连该域名
+    # 去重（同 host+path+ip 只留一条）
+    seen, uniq = set(), []
+    for r in routes:
+        key = (r[0], r[1], r[2], r[3], r[4])
+        if key not in seen:
+            seen.add(key)
+            uniq.append(r)
+    return uniq
+
+
+def _rank_routes(routes: list[Route], probe_bytes: int = 65536, timeout: float = 8.0) -> list[Route]:
+    """实测每条线路拉一小段的吞吐，只把真拉到数据的排前面（测速择路，非静态优先级）。"""
+    def rate(rt: Route) -> float:
+        scheme, host, port, path, ip = rt
+        t0 = time.perf_counter()
+        conn = None
         try:
-            r, h = _request(ip, host, path, {"Range": f"bytes={start}-{end}"}, timeout)
-            data = r.read()
-            status = r.status
-            h.close()
-            if status == 206 or (status == 200 and start == 0):
-                return data
-            last = RuntimeError(f"HTTP {status}")
-        except Exception as e:
-            last = e
-    raise last or RuntimeError("range 下载失败")
+            conn = _open_conn(scheme, host, port, ip, timeout)
+            conn.request("GET", path, headers={"Range": f"bytes=0-{probe_bytes}", "Connection": "close"})
+            resp = conn.getresponse()
+            got = len(resp.read())
+            dt = time.perf_counter() - t0
+            return got / dt if got and dt > 0 else 0.0
+        except Exception:
+            return 0.0
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    scored = [(rate(rt), rt) for rt in routes]
+    scored.sort(key=lambda x: x[0], reverse=True)   # 真拉到数据的按吞吐降序，慢的沉底
+    return [rt for sc, rt in scored if sc > 0] + [rt for sc, rt in scored if sc == 0]
 
 
-def download(url: str, out: Path | None, jobs: int, min_segment: int,
-             timeout: float, sha256: str | None) -> dict[str, Any]:
-    host, path, size, ranges = resolve_asset(url)
-    if not host:
+class _SlowRoute(Exception):
+    pass
+
+
+def _fetch_seg_stream(routes: list[Route], s: int, e: int, seg_file: Path,
+                      dead: set[Route], timeout: float) -> str:
+    """下载一段：分片落盘 append（断点不丢）；读循环内测速，低速主动断连换线；
+    故障线路拉黑。返回 'ok' / 'no_range' / 'fail'。"""
+    target = e - s + 1
+    size_on_disk = seg_file.stat().st_size if seg_file.exists() else 0
+    if size_on_disk > target:        # 版本变化/污染 → 作废重下
+        seg_file.unlink()
+        size_on_disk = 0
+    done = size_on_disk
+    if done >= target:
+        return "ok"
+    for rt in routes:
+        if rt in dead:
+            continue
+        scheme, host, port, path, ip = rt
+        conn = None
+        try:
+            conn = _open_conn(scheme, host, port, ip, timeout)
+            conn.request("GET", path,
+                         headers={"Range": f"bytes={s + done}-{e}", "Connection": "close"})
+            resp = conn.getresponse()
+            st = resp.status
+            if st in DEAD_CODES:
+                dead.add(rt)
+                conn.close(); conn = None
+                continue
+            if st not in (200, 206):
+                conn.close(); conn = None
+                continue
+            cr = resp.getheader("Content-Range") or ""
+            if st == 200 and not cr and s != 0:
+                conn.close(); conn = None
+                return "no_range"        # 服务器不支持 Range：交给调用方回退单连接
+            t0 = time.perf_counter()
+            acc = 0
+            with open(seg_file, "ab") as f:
+                while done + acc < target:
+                    d = resp.read(min(16384, target - done - acc))
+                    if not d:
+                        break
+                    f.write(d)
+                    acc += len(d)
+                    el = time.perf_counter() - t0
+                    if el >= SLOW_CHECK_AFTER and acc / el < SLOW_RATE_FLOOR:
+                        raise _SlowRoute()   # 被限速：断连，从新断点换线路续
+            conn.close(); conn = None
+            if done + acc >= target:
+                return "ok"
+            done = seg_file.stat().st_size   # 连接提前结束：下一条线路继续
+        except _SlowRoute:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            done = seg_file.stat().st_size if seg_file.exists() else done
+            continue
+        except Exception:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            continue
+    return "ok" if (seg_file.exists() and seg_file.stat().st_size >= target) else "fail"
+
+
+def _fetch_full(routes: list[Route], seg_file: Path, dead: set[Route], timeout: float) -> str:
+    """未知总大小：整包读到 EOF；已有字节用 Range 从断点续；故障线路拉黑。"""
+    done = seg_file.stat().st_size if seg_file.exists() else 0
+    for rt in routes:
+        if rt in dead:
+            continue
+        scheme, host, port, path, ip = rt
+        conn = None
+        try:
+            conn = _open_conn(scheme, host, port, ip, timeout)
+            hdr = {"Connection": "close"}
+            if done:
+                hdr["Range"] = f"bytes={done}-"
+            conn.request("GET", path, headers=hdr)
+            resp = conn.getresponse()
+            st = resp.status
+            if st in DEAD_CODES:
+                dead.add(rt)
+                conn.close(); conn = None
+                continue
+            if st not in (200, 206):
+                conn.close(); conn = None
+                continue
+            with open(seg_file, "ab") as f:
+                while True:
+                    d = resp.read(16384)
+                    if not d:
+                        break
+                    f.write(d)
+            conn.close(); conn = None
+            return "ok"
+        except Exception:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return "fail"
+
+
+# ── 算法层 2：分段并行下载 ────────────────────────────────────────────────
+def download(url: str, out: Path | None, jobs: int, min_segment: int, timeout: float,
+             sha256: str | None, mirrors: list[str] | None = None,
+             speed_rank: bool = False, keep_parts: bool = False) -> dict[str, Any]:
+    """分段并行下载：分片落盘可续传、慢线路自愈、故障拉黑、可选测速择路。"""
+    _host, _path, size, ranges = resolve_asset(url)
+    # 主线路探测失败（故障/504）时 size=0，逐条 mirror 兜底探测，别误判成"不支持 Range"
+    if size == 0:
+        for mu in (mirrors or []):
+            h, p, sz, rg = resolve_asset(mu)
+            if sz:
+                _host, _path, size, ranges = h, p, sz, rg
+                break
+    if not _host:
         return {"ok": False, "error": "无法解析下载 URL"}
     out = out or Path(urlsplit(url).path.rsplit("/", 1)[-1] or "download.bin")
-    log(f"[gh-fast] 目标 host={host} size={size or '未知'} Accept-Ranges={ranges}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    routes = _build_routes(url, mirrors or [], rounds=2)
+    if speed_rank and len(routes) > 1:
+        routes = _rank_routes(routes)
+    log(f"[gh-fast] size={size or '未知'} Accept-Ranges={ranges} 线路数={len(routes)}")
 
-    hosts_try = _try_hosts(host)
-    log(f"[gh-fast] 择路尝试顺序: {hosts_try}")
-
-    def fetch_seg(seg_ip: str | None, s: int, e: int) -> bytes:
-        last = None
-        for cand in hosts_try:  # 失败逐级换 IP / 系统兜底
-            try:
-                return _range_get(cand, host, path, s, e, timeout)
-            except Exception as ex:
-                last = ex
-        raise last or RuntimeError("全部通路失败")
-
-    # 决定分段数：仅在支持 ranges 且文件够大时并行
+    dead: set[Route] = set()
     seg_size = max(min_segment, (size or 0) // max(jobs, 1))
     n = max(1, min(jobs, (size // min_segment) if size else 1))
     t0 = time.perf_counter()
-    if n <= 1:
-        data = fetch_seg(hosts_try[0] if hosts_try else None, 0, max((size or 1) - 1, 0))
-        strategy = "单连接"
-    else:
-        bounds = []
-        for i in range(n):
-            s = i * seg_size
-            e = min((i + 1) * seg_size - 1, (size or seg_size) - 1)
-            if i == n - 1:
-                e = (size or seg_size) - 1
-            bounds.append((s, e))
-        parts: list[bytes | None] = [None] * n
-        errors: list[str] = []
-        with ThreadPoolExecutor(max_workers=n) as ex:
-            fut = {ex.submit(fetch_seg, hosts_try[i % len(hosts_try)], s, e): i
-                   for i, (s, e) in enumerate(bounds)}
-            for f in as_completed(fut):
-                i = fut[f]
-                try:
-                    parts[i] = f.result()
-                except Exception as ex2:
-                    errors.append(str(ex2))
-        if errors and any(p is None for p in parts):
-            return {"ok": False, "error": f"分段下载失败: {errors[0]}", "strategy": f"{n}段并行"}
-        data = b"".join(p for p in parts if p)  # type: ignore[arg-type]
-        strategy = f"{n}段并行"
-    elapsed = time.perf_counter() - t0
+    parts: list[Path] = [out.with_name(f".{out.name}.part{i}") for i in range(n)]
 
-    # 校验：size + 可选 sha256（按用户提供的官方值核对，失败不落盘）
+    if size == 0:                    # 各线路都探不到大小：整包读到 EOF
+        status = _fetch_full(routes, parts[0], dead, timeout)
+        parts = parts[:1]
+        strategy = "单连接（大小未知）"
+    elif not ranges:                 # 服务端不支持 Range：单连接整包（仍断点续）
+        status = _fetch_seg_stream(routes, 0, size - 1, parts[0], dead, timeout)
+        parts = parts[:1]
+        strategy = "单连接（服务端不支持 Range）"
+    else:
+        bounds = [(i * seg_size, min((i + 1) * seg_size - 1, size - 1) if i < n - 1 else size - 1)
+                  for i in range(n)]
+        statuses: list[str] = ["fail"] * n
+
+        def work(i: int) -> None:
+            s, e = bounds[i]
+            statuses[i] = _fetch_seg_stream(routes, s, e, parts[i], dead, timeout)
+
+        with ThreadPoolExecutor(max_workers=n) as ex:
+            list(ex.map(work, range(n)))
+        if "no_range" in statuses:   # 中途发现服务端不支持 Range → 退回单连接整包
+            for p in parts:
+                p.unlink(missing_ok=True)
+            status = _fetch_seg_stream(routes, 0, size - 1, parts[0], dead, timeout)
+            if status != "ok":
+                return {"ok": False, "error": f"回退单连接失败: {status}"}
+            strategy = "单连接（回退）"
+            parts = parts[:1]
+        elif any(st != "ok" for st in statuses):
+            return {"ok": False, "error": f"分段下载失败: {statuses}",
+                    "strategy": f"{n}段并行", "dead_routes": len(dead)}
+        else:
+            strategy = f"{n}段并行"
+
+    data = b"".join(p.read_bytes() for p in parts)
+    if not data:
+        return {"ok": False, "error": "下载结果为空", "strategy": strategy}
     if size and len(data) != size:
         return {"ok": False, "error": f"字节数不符 {len(data)} != {size}", "strategy": strategy}
     if sha256:
         got = hashlib.sha256(data).hexdigest()
         if got.lower() != sha256.lower():
             return {"ok": False, "error": f"sha256 不符 {got}", "strategy": strategy}
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(data)
+    tmp = out.with_name(out.name + ".tmp")   # 先写临时文件、整块写完再改名，中途退出不留半个目标文件
+    tmp.write_bytes(data)
+    os.replace(tmp, out)
+    if not keep_parts:
+        for p in parts:
+            p.unlink(missing_ok=True)
+    elapsed = time.perf_counter() - t0
     speed = len(data) / 1048576 / elapsed if elapsed > 0 else 0
     result = {"ok": True, "file": str(out), "bytes": len(data), "seconds": round(elapsed, 2),
-              "speed_mbps": round(speed, 2), "strategy": strategy, "ip_used": hosts_try[:3],
+              "speed_mbps": round(speed, 2), "strategy": strategy,
+              "routes": len(routes), "dead_routes": len(dead),
               "sha256": hashlib.sha256(data).hexdigest()}
-    log(f"[gh-fast] ✅ {strategy} {len(data)/1048576:.2f}MB in {elapsed:.1f}s = {speed:.2f} MB/s -> {out}")
+    log(f"[gh-fast] ✅ {strategy} {len(data)/1048576:.2f}MB in {elapsed:.1f}s "
+        f"= {speed:.2f} MB/s -> {out}（拉黑线路 {len(dead)}）")
     return result
 
 
 # ── 算法层 3：减量克隆 ─────────────────────────────────────────────────────
-
 CLONE_MODES = {
-    "blobless": ["--filter=blob:none"],                    # 开发首选：历史全、blob 按需
-    "shallow": ["--depth", "1"],                           # CI/部署：只要最新，后续 fetch 更贵
-    "treeless": ["--filter=tree:0"],                       # 只要历史、CI 一次性
-    "sparse": ["--filter=blob:none", "--sparse"],          # 只看部分目录
-    "full": [],                                            # 全量（小仓/多目录改动才用）
+    "blobless": ["--filter=blob:none"],
+    "shallow": ["--depth", "1"],
+    "treeless": ["--filter=tree:0"],
+    "sparse": ["--filter=blob:none", "--sparse"],
+    "full": [],
 }
 
 
@@ -315,24 +471,17 @@ def clone(repo: str, mode: str, out: Path | None, extra: list[str], dry_run: boo
     host = "github.com"
     ip = best_ip(host)
     url = f"https://github.com/{repo}.git"
-    # 并行化 + 减量：checkout.workers 用 0（自动用逻辑核数），fetch.parallel 同理
-    cmd = ["git",
-           "-c", "http.proxy=",                    # 顶 IP 时清代理残留；有系统代理场景用户自行去掉
-           "-c", "fetch.parallel=0",
-           "-c", "checkout.workers=0",
-           "clone", *CLONE_MODES[mode], *extra, url]
+    cmd = ["git", "-c", "http.proxy=", "-c", "fetch.parallel=0",
+           "-c", "checkout.workers=0", "clone", *CLONE_MODES[mode], *extra, url]
     if out:
         cmd.append(str(out))
     if ip:
-        # 顶 IP 必须用 curloptResolve（保持 URL 主机名=github.com，SNI/证书才正确），
-        # 不能用 insteadOf 把 URL 换成 IP——那样 SNI=IP 会 SEC_E_WRONG_PRINCIPAL。
         cmd[1:1] = ["-c", f"http.curloptResolve=github.com:443:{ip}"]
     if dry_run:
         log(f"[gh-fast] DRY-RUN 模式={mode} 顶IP={ip or '系统解析'}")
         log(f"[gh-fast] 命令: {' '.join(cmd)}")
         return {"ok": True, "dry_run": True, "cmd": cmd, "chosen_ip": ip, "mode": mode}
     log(f"[gh-fast] 克隆 {repo} 模式={mode} 顶IP={ip or '系统解析'}")
-    log(f"[gh-fast] 命令: {' '.join(cmd)}")
     t0 = time.perf_counter()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
@@ -340,14 +489,12 @@ def clone(repo: str, mode: str, out: Path | None, extra: list[str], dry_run: boo
         if p.returncode != 0:
             return {"ok": False, "error": (p.stderr or "")[-500:], "chosen_ip": ip,
                     "cmd": cmd, "seconds": round(elapsed, 1)}
-        return {"ok": True, "chosen_ip": ip, "mode": mode, "seconds": round(elapsed, 1),
-                "cmd": cmd}
+        return {"ok": True, "chosen_ip": ip, "mode": mode, "seconds": round(elapsed, 1), "cmd": cmd}
     except Exception as e:
-        return {"ok": False, "error": str(e), "chosen_ip": ip, "cmd": cmd}
+        return {"ok": False, "error": str(e), "cmd": cmd}
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="GitHub 本机提速工具（延迟择优/分段下载/减量克隆）")
     ap.add_argument("--json", action="store_true", help="机器可读 JSON 输出")
@@ -357,13 +504,17 @@ def main(argv: list[str] | None = None) -> int:
     p_probe.add_argument("--host", default="github.com")
     p_probe.add_argument("--rounds", type=int, default=3)
 
-    p_dl = sub.add_parser("download", help="分段并行下载")
+    p_dl = sub.add_parser("download", help="分段并行下载（可续传/换线）")
     p_dl.add_argument("url")
     p_dl.add_argument("-o", "--out", type=Path, default=None)
     p_dl.add_argument("-j", "--jobs", type=int, default=4, help="最大分段数")
     p_dl.add_argument("--min-segment", type=int, default=262144, help="每段最小字节")
     p_dl.add_argument("--timeout", type=float, default=40.0)
     p_dl.add_argument("--sha256", default=None, help="官方 sha256，提供则校验")
+    p_dl.add_argument("--mirror", action="append", default=[], dest="mirrors",
+                      help="追加一条镜像线路前缀（可重复）；与主 URL 组成线路池")
+    p_dl.add_argument("--speed-rank", action="store_true", help="先实测各线路吞吐再排序（慢线路沉底）")
+    p_dl.add_argument("--keep-parts", action="store_true", help="保留 .partN 分片（便于跨会话续传）")
 
     p_cl = sub.add_parser("clone", help="减量克隆（顶最快IP+并行参数）")
     p_cl.add_argument("repo", help="owner/repo")
@@ -371,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     p_cl.add_argument("-o", "--out", type=Path, default=None)
     p_cl.add_argument("--dry-run", action="store_true", help="只打印计划命令，不执行")
     p_cl.add_argument("--git-arg", action="append", default=[], dest="extra",
-                      help="透传一个 git clone 参数，可重复（如 --git-arg=--depth --git-arg=1）")
+                      help="透传一个 git clone 参数，可重复")
 
     args = ap.parse_args(argv)
     if args.cmd == "probe":
@@ -382,7 +533,8 @@ def main(argv: list[str] | None = None) -> int:
                 ms = r["tls_ms"]
                 log(f"  {r['ip']:<18} {f'{ms:.0f}ms' if ms is not None else '失败/未测'}")
     elif args.cmd == "download":
-        result = download(args.url, args.out, args.jobs, args.min_segment, args.timeout, args.sha256)
+        result = download(args.url, args.out, args.jobs, args.min_segment, args.timeout,
+                          args.sha256, args.mirrors, args.speed_rank, args.keep_parts)
     else:
         result = clone(args.repo, args.mode, args.out, args.extra, args.dry_run)
 
