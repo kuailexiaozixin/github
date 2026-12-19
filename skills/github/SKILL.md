@@ -36,9 +36,17 @@ description: "GitHub 全场景技能（统一入口，含 12 个子技能）。�
 
 一个请求横跨多个子技能时，顺序由数据依赖定、不由偏好定。常见链：拉到本地改完再交（access → push → ops）；找到候选再验（search → access → search 核质量）；建完仓库挂看板（ops → project）；在别人仓库长期改动（fork 建库并纠正默认远端 → fork 跟上游 → push 交付 → 提回上游转 ops）。前一步出口判据满足才进下一步，不满足就停原地解决。
 
-## 3 开工前自检
+## 3 自检：按场景分级，不搞一刀切
 
-**不要假定"上次能连这次也能"。** 每次任务先跑一键自检（`probe_github_oneclick.py`，三路并行；verdict=topip 时输出里已带 `probe_github_net.py` 的候选 IP，不必再跑第二次），按其 verdict 选通路；脚本与降级链见 `github-push/scripts/probe_github_oneclick.py` 及 `github-push/SKILL.md` 第 2 步。同一进程内读阶段复用 5 分钟缓存，**写操作（push/publish）前必须 `--no-cache` 重探**。写操作前核对凭证 scope（`github-push` 第 1 步）。当前通路、端口、版本、凭证读数均为易变快照，集中在 `references/environment.md`，仅作历史理解，不作当前状态。
+**不要假定"上次能连这次也能"，但也不必每个任务都探。** 自检强度随任务对网络的依赖程度分级：
+
+| 场景 | 自检要求 |
+|---|---|
+| **写操作**（push/publish/release/上传产物） | **必做**，且强制重探。直接用 `push_with_probe.py`（探测→选路→推送→核对远端一步到位，内部清缓存、按 verdict 拼命令、顶 IP 前做 git 版本硬门），不必手动读 JSON 再拼 `-c`。bash 环境用 `push_repo.sh`。写前核对凭证 scope（`github-push` 第 1 步）。 |
+| **读操作但依赖网络**（clone/拉取文件/gh api 查询） | 连接失败时才探；直接用 `probe_github_oneclick.py` 按 verdict 选通路（verdict=topip 时输出已带 `probe_github_net.py` 的候选 IP，不必二次调用）。同一进程内读阶段复用 5 分钟缓存。 |
+| **纯本地/离线**（写 workflow 文件、审 yml、改本地文档、整理已抓取内容） | **不自检**——不碰网络。 |
+
+因此第 1 节的"命中即停"与本节不冲突：自检不是无条件前置，而是**进入依赖网络的子技能后、按上表决定强度**。脚本与降级链见 `github-push/scripts/probe_github_oneclick.py`、`push_with_probe.py`、`push_repo.sh` 及 `github-push/SKILL.md` 第 2 步。当前通路、端口、版本、凭证读数均为易变快照，集中在 `references/environment.md`，仅作历史理解，不作当前状态。
 
 ## 红线
 

@@ -12,6 +12,8 @@ description: "GitHub 推送与认证子技能——把本地提交可靠地交�
 ## 前置准备（只列材料）
 
 - 一份可用的 `gh` 可执行文件，路径见第 0 步（复测：目录已进 PATH，但旧终端仍取不到，故一律按绝对路径绑定）
+- **首选一键推送** `github-push/scripts/push_with_probe.py <repo目录> [分支] [--dry-run]`：探测→选路→推送→核对远端一步到位，写操作默认强制重探（清缓存）、按 verdict 拼命令、顶 IP 前做 git≥2.55 版本硬门。`--dry-run` 只打印选路依据与命令不推送。bash 环境走 `push_repo.sh`。两者都在推送后用 `ls-remote` 核对远端 SHA（防假绿）。
+
 - `GITHUB_TOKEN` 用户环境变量：`github-push/scripts/push_repo.sh` 只认环境变量与注册表 `HKCU\Environment`，不读任何文件。实测本机该变量长度 40、前缀 `gho_`，复测同形。**技能根目录 `github/.env` 里那枚是另一个 token（前缀 `ghp_`、只读 classic PAT），脚本不读它**，别拿它当推送凭证
 - 目标仓库全名 `owner/repo`，且当前凭证对它有所写权限
 - 待推送的本地仓库目录，提交已落在某个分支上
